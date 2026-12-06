@@ -112,6 +112,16 @@
   const lerpPoint = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   const pointDistance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
+  // Точка на границе между inner (внутри корпуса) и outer (снаружи): iterations делений пополам, возвращается наружная точка.
+  const bisectToContour = (inner, outer, inside, iterations) => {
+    let innerPoint = inner, outerPoint = outer;
+    for (let step = 0; step < iterations; step += 1) {
+      const middle = [(innerPoint[0] + outerPoint[0]) / 2, (innerPoint[1] + outerPoint[1]) / 2];
+      if (inside(middle[0], middle[1])) innerPoint = middle; else outerPoint = middle;
+    }
+    return outerPoint;
+  };
+
   function wrapAngle(angle) {
     let value = angle;
     while (value > Math.PI) value -= 2 * Math.PI;
@@ -166,13 +176,8 @@
       if (inside(axis[index - 1][0], axis[index - 1][1]) && !inside(axis[index][0], axis[index][1])) { exitIndex = index; break; }
     }
     if (exitIndex < 0) return null;
-    let inner = axis[exitIndex - 1], outer = axis[exitIndex];
-    for (let step = 0; step < 40; step += 1) {
-      const middle = [(inner[0] + outer[0]) / 2, (inner[1] + outer[1]) / 2];
-      if (inside(middle[0], middle[1])) inner = middle; else outer = middle;
-    }
-    const exit = outer;
-    const exitLength = lengths[exitIndex - 1] + pointDistance(outer, axis[exitIndex - 1]);
+    const exit = bisectToContour(axis[exitIndex - 1], axis[exitIndex], inside, 40);
+    const exitLength = lengths[exitIndex - 1] + pointDistance(exit, axis[exitIndex - 1]);
 
     const widths = [], thetas = [];
     for (let index = 0; index < count; index += 1) {
@@ -239,11 +244,7 @@
         outerPoint = point;
         innerPoint = origin;
       }
-      for (let step = 0; step < 40; step += 1) {
-        const middle = [(outerPoint[0] + innerPoint[0]) / 2, (outerPoint[1] + innerPoint[1]) / 2];
-        if (inside(middle[0], middle[1])) innerPoint = middle; else outerPoint = middle;
-      }
-      return outerPoint;
+      return bisectToContour(innerPoint, outerPoint, inside, 40);
     };
 
     const crossings = (cx, cy, eps = 1.5, samples = 64) => {
@@ -280,12 +281,7 @@
         if (inside(edge[index - 1][0], edge[index - 1][1]) && !inside(edge[index][0], edge[index][1])) { crossingIndex = index; break; }
       }
       if (crossingIndex < 0) return null;
-      let innerEdge = edge[crossingIndex - 1], outerEdge = edge[crossingIndex];
-      for (let step = 0; step < 40; step += 1) {
-        const middle = [(innerEdge[0] + outerEdge[0]) / 2, (innerEdge[1] + outerEdge[1]) / 2];
-        if (inside(middle[0], middle[1])) innerEdge = middle; else outerEdge = middle;
-      }
-      const junction = outerEdge;
+      const junction = bisectToContour(edge[crossingIndex - 1], edge[crossingIndex], inside, 40);
       let far = junction;
       for (let index = crossingIndex; index < edge.length; index += 1) {
         if (pointDistance(edge[index], junction) >= 6) { far = edge[index]; break; }
