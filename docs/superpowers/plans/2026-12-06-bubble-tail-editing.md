@@ -1074,6 +1074,12 @@ async function tailPanel(page) {
   const added = await read();
   await page.click("#removeTail");
   const removed = await read();
+  await page.focus("#properties [data-key=\"tail_base_width\"]");
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("0.28");
+  const typed = await read();
+  await page.keyboard.press("Tab");
+  const committed = await read();
   const custom = await page.evaluate(id => {
     const item = state.elements.find(element => element.id === id);
     item.tails[state.tailIndex].tip = { x: 0.4, y: 1.3 };
@@ -1082,7 +1088,7 @@ async function tailPanel(page) {
     const option = select.querySelector('option[value="custom"]');
     return { value: select.value, disabled: option ? option.disabled === true : false };
   }, setup.id);
-  return { first, second, wide, clamped, dotted, auto, added, removed, custom };
+  return { first, second, wide, clamped, dotted, auto, added, removed, typed, committed, custom };
 }
 ```
 
@@ -1118,6 +1124,9 @@ async function tailPanel(page) {
     assert.equal(panel.removed.tailCount, 2, "кнопка − Tail удаляет активный хвост");
     assert.equal(panel.removed.activeTail, 1, "активным остаётся предыдущий хвост");
     assert.equal(panel.removed.summary, "Tail 2 of 2", "подпись после удаления");
+    assert.equal(panel.typed.tails[1].tip_width, 0.5, "набор Base Width не трогает Tip Width до фиксации");
+    assert.equal(panel.committed.tails[1].base_width, 0.28, "Base Width зафиксирован");
+    assert.equal(panel.committed.tails[1].tip_width, 0.28, "после фиксации Tip Width зажат до Base Width");
     assert.equal(panel.custom.value, "custom", "нестандартный кончик показывается как custom");
     assert.equal(panel.custom.disabled, true, "вариант custom недоступен для выбора");
 ```
@@ -1194,7 +1203,8 @@ length_random:[0,1,.01],width_random:[0,1,.01],spacing_random:[0,1,.01],seed:[0,
       const field=key.slice(5),value=numericPropertyValue(key,input.value,tailParamValue(item,key),normalizeNumber);
       if(value===null)return false;
       const baseWidth=field==="base_width"?value:tailParamValue(item,"tail_base_width");
-      if(field==="base_width")tail.tip_width=Math.min(tailParamValue(item,"tail_tip_width"),value);
+      // Clamp the tip to the base only on commit: intermediate keystrokes ("0" on the way to "0.28") must not erase it.
+      if(field==="base_width"&&normalizeNumber===true)tail.tip_width=Math.min(tailParamValue(item,"tail_tip_width"),value);
       tail[field]=field==="tip_width"?Math.min(value,baseWidth):value;
       return true;
     }
@@ -1218,6 +1228,8 @@ length_random:[0,1,.01],width_random:[0,1,.01],spacing_random:[0,1,.01],seed:[0,
       return true;
     }
 ```
+
+Кросс-зажим `base_width → tip_width` выполняется только при фиксации (`normalizeNumber === true`, событие `change`): на нажатиях клавиш Tip Width не меняется, иначе промежуточное «0» по дороге к «0.28» обнуляет его навсегда. Зажим Tip Width до Base Width при записи самого Tip Width остаётся. Решение человека по находке ревью Task 4 (план-мандатная, потеря данных на каждом нажатии клавиши).
 
 И заменить `tailPropertyValue` (версия из Task 3):
 
