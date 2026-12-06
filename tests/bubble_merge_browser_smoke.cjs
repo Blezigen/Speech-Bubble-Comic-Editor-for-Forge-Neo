@@ -12,9 +12,9 @@ async function renderPair(page, mergeOverlap) {
   return page.evaluate(merge => {
     state.elements.length = 0;
     const first = defaultBubble("base-oval");
-    first.x = 100; first.y = 100; first.tail = "none"; first.comic_scope = "free"; first.general_comic_scope = "page";
+    first.x = 100; first.y = 100; first.tails = []; first.comic_scope = "free"; first.general_comic_scope = "page";
     const second = defaultBubble("base-oval");
-    second.x = 300; second.y = 140; second.tail = "none"; second.comic_scope = "free"; second.general_comic_scope = "page";
+    second.x = 300; second.y = 140; second.tails = []; second.comic_scope = "free"; second.general_comic_scope = "page";
     first.merge_overlap = merge; second.merge_overlap = merge;
     state.elements.push(first, second);
     setSelection([]);
@@ -44,9 +44,9 @@ async function checkboxChecks(page) {
   return page.evaluate(() => {
     state.elements.length = 0;
     const bubble = defaultBubble("base-oval");
-    bubble.x = 100; bubble.y = 100; bubble.tail = "none"; bubble.comic_scope = "free"; bubble.general_comic_scope = "page";
+    bubble.x = 100; bubble.y = 100; bubble.tails = []; bubble.comic_scope = "free"; bubble.general_comic_scope = "page";
     const legacy = defaultBubble("base-oval");
-    legacy.x = 300; legacy.y = 140; legacy.tail = "none"; legacy.shape = "dialogue";
+    legacy.x = 300; legacy.y = 140; legacy.tails = []; legacy.shape = "dialogue";
     const dialogue = defaultBubble("rpg-dialogue-box-no-marker");
     state.elements.push(bubble, legacy, dialogue);
     const rowHidden = item => {
@@ -71,7 +71,7 @@ async function styleFromParent(page) {
   return page.evaluate(() => {
     const makeBubble = (options) => {
       const bubble = defaultBubble("base-oval");
-      bubble.tail = "none";
+      bubble.tails = [];
       bubble.comic_scope = "free";
       bubble.general_comic_scope = "page";
       bubble.merge_overlap = true;
@@ -101,7 +101,7 @@ async function rotatedGeometry(page) {
     const stripPath = (x0, x1) => [[x0, 0], [x1, 0], [x1, 1], [x0, 1]].map(([x, y]) => ({ x, y, in_x: x, in_y: y, out_x: x, out_y: y }));
     const makeBubble = (options) => {
       const bubble = defaultBubble("base-oval");
-      bubble.tail = "none";
+      bubble.tails = [];
       bubble.comic_scope = "free";
       bubble.general_comic_scope = "page";
       bubble.merge_overlap = true;
@@ -146,7 +146,7 @@ async function comicPanelSplit(page) {
   return page.evaluate(() => {
     const makeBubble = (options) => {
       const bubble = defaultBubble("base-oval");
-      bubble.tail = "none";
+      bubble.tails = [];
       bubble.merge_overlap = true;
       Object.assign(bubble, options);
       return bubble;
@@ -172,7 +172,7 @@ async function maskCacheInvalidation(page) {
     const stripPath = (x0, x1) => [[x0, 0], [x1, 0], [x1, 1], [x0, 1]].map(([x, y]) => ({ x, y, in_x: x, in_y: y, out_x: x, out_y: y }));
     const makeBubble = (options) => {
       const bubble = defaultBubble("base-oval");
-      bubble.tail = "none";
+      bubble.tails = [];
       bubble.comic_scope = "free";
       bubble.general_comic_scope = "page";
       bubble.merge_overlap = true;
@@ -225,7 +225,7 @@ async function chainOfThree(page) {
   return page.evaluate(() => {
     const makeBubble = (options) => {
       const bubble = defaultBubble("base-oval");
-      bubble.tail = "none";
+      bubble.tails = [];
       bubble.comic_scope = "free";
       bubble.general_comic_scope = "page";
       bubble.merge_overlap = true;
@@ -264,7 +264,7 @@ async function doubleOutline(page) {
   return page.evaluate(() => {
     const makeBubble = (options) => {
       const bubble = defaultBubble("base-oval");
-      bubble.tail = "none";
+      bubble.tails = [];
       bubble.comic_scope = "free";
       bubble.general_comic_scope = "page";
       bubble.merge_overlap = true;
@@ -336,24 +336,28 @@ async function tailsAndDots(page) {
       return count;
     };
     state.elements.length = 0;
-    const parent = makeBubble({ x: 100, y: 100, w: 380, h: 245, fill: "#ff0000" });
-    const child = makeBubble({ x: 300, y: 140, w: 380, h: 245, fill: "#00ff00", tail: "bottom-right" });
+    const parent = makeBubble({ x: 100, y: 100, w: 380, h: 245, fill: "#ff0000", tails: [] });
+    const child = makeBubble({ x: 300, y: 140, w: 380, h: 245, fill: "#00ff00", tails: [{ tip: { x: 0.95, y: 1.18 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }] });
     state.elements.push(parent, child);
     state.backgroundVisible = false;
     renderCanvas();
-    const tip = tailTip(child);
-    const tipX = Math.round(child.x + tip.x * child.w);
-    const tipY = Math.round(child.y + tip.y * child.h);
-    // A point on the tail axis, close to the tip but covered by the fill.
-    const axisX = Math.round(child.x + tip.x * child.w * 0.8 + (child.w / 2) * 0.2);
-    const axisY = Math.round(child.y + tip.y * child.h * 0.8 + (child.h / 2) * 0.2);
+    const tip = visualTailPoint(child);
+    const tipX = Math.round(tip.x);
+    const tipY = Math.round(tip.y);
+    const quads = tailShapes(child, child.w, child.h).polygons.filter(polygon => polygon.length === 4);
+    if (quads.length !== 24) throw new Error(`tail quads: expected 24, got ${quads.length}`);
+    // Последний четырёхугольник с дальней кромкой не уже 8 px лежит уже за корпусом:
+    // средний четырёхугольник находится внутри тела и ничего не проверяет.
+    const probe = quads.filter(quad => Math.hypot(quad[1][0] - quad[2][0], quad[1][1] - quad[2][1]) >= 8).pop();
+    const axisX = Math.round(child.x + (probe[0][0] + probe[2][0]) / 2);
+    const axisY = Math.round(child.y + (probe[0][1] + probe[2][1]) / 2);
     const tail = { axis: pixel(axisX, axisY), around: darkIn(tipX - 12, tipY - 8, 18, 14), green: greenCount() };
     state.elements.length = 0;
-    const dotted = makeBubble({ x: 300, y: 140, w: 380, h: 245, fill: "#00ff00", tail: "bottom-right", tail_style: "dots" });
+    const dotted = makeBubble({ x: 300, y: 140, w: 380, h: 245, fill: "#00ff00", tails: [{ tip: { x: 0.95, y: 1.18 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "dots" }] });
     state.elements.push(parent, dotted);
     renderCanvas();
-    const dots = thoughtTailCircles(dotted, dotted.w, dotted.h)
-      .map(circle => pixel(Math.round(dotted.x + circle.x), Math.round(dotted.y + circle.y)));
+    const dots = tailShapes(dotted, dotted.w, dotted.h).circles
+      .map(circle => pixel(Math.round(dotted.x + circle[0]), Math.round(dotted.y + circle[1])));
     return { tail, dots, green: greenCount(), canvasSize: [canvas.width, canvas.height] };
   });
 }
@@ -362,7 +366,7 @@ async function opacityDensity(page) {
   return page.evaluate(() => {
     const makeBubble = (options) => {
       const bubble = defaultBubble("base-oval");
-      bubble.tail = "none";
+      bubble.tails = [];
       bubble.comic_scope = "free";
       bubble.general_comic_scope = "page";
       bubble.merge_overlap = true;
@@ -420,7 +424,7 @@ async function dialogueBubbleRenders(page) {
   return page.evaluate(() => {
     state.elements.length = 0;
     const bubble = defaultBubble("base-oval");
-    bubble.x = 100; bubble.y = 100; bubble.tail = "none"; bubble.comic_scope = "free"; bubble.general_comic_scope = "page";
+    bubble.x = 100; bubble.y = 100; bubble.tails = []; bubble.comic_scope = "free"; bubble.general_comic_scope = "page";
     const dialogue = defaultBubble("rpg-dialogue-box-no-marker");
     dialogue.x = 300; dialogue.y = 100;
     state.elements.push(bubble, dialogue);
