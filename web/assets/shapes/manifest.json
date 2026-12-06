@@ -158,6 +158,21 @@
       }
     },
     {
+      "id": "comic_emerald_panel_soft",
+      "label": "Comic Emerald Panel Soft",
+      "category": "dialogue",
+      "shape": "custom",
+      "w": 360,
+      "h": 480,
+      "tail": "bottom-left",
+      "tail_style": "pointed",
+      "svg": "comic_emerald_panel_soft.svg",
+      "keywords": "vertical comic emerald speech bubble tall panel soft manga dialogue",
+      "tuning": {
+        "family": "comic-panel-soft"
+      }
+    },
+    {
       "id": "comic_tall_panel_irregular",
       "label": "Comic Tall Panel Irregular",
       "category": "dialogue",
