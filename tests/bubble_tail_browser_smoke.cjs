@@ -309,17 +309,109 @@ async function axisClickKeepsSelection(page) {
     renderCanvas();
     const axis = tailAxisPoints(item, 0);
     const point = axis[Math.floor(axis.length * 0.7)];
+    const w = Math.max(1, Number(item.w) || 1), h = Math.max(1, Number(item.h) || 1);
+    const local = visualToLocal(item, point);
     const rect = canvas.getBoundingClientRect();
     const ratio = rect.width / state.width;
-    return { id: item.id, ratio, screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
+    return { id: item.id, ratio, inBody: bubbleBodyInside(item, w, h)(local.x * w, local.y * h), screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
   });
   await page.mouse.move(start.screen.x, start.screen.y);
   await page.mouse.down();
   await page.mouse.up();
-  return page.evaluate(id => {
+  return page.evaluate(({ id, inBody }) => {
     const item = state.elements.find(element => element.id === id);
-    return { selected: state.selected === id, selection: state.selection.length, tails: item.tails.length };
-  }, start.id);
+    return { inBody, selected: state.selected === id, selection: state.selection.length, tails: item.tails.length };
+  }, { id: start.id, inBody: start.inBody });
+}
+
+async function axisInsideBodyMovesBubble(page) {
+  const start = await page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [{ tip: { x: 0.05, y: 1.18 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    renderCanvas();
+    const axis = tailAxisPoints(item, 0);
+    const point = axis[Math.floor(axis.length * 0.2)];
+    const w = Math.max(1, Number(item.w) || 1), h = Math.max(1, Number(item.h) || 1);
+    const local = visualToLocal(item, point);
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return { id: item.id, ratio, x: item.x, y: item.y, inBody: bubbleBodyInside(item, w, h)(local.x * w, local.y * h), screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
+  });
+  await page.mouse.move(start.screen.x, start.screen.y);
+  await page.mouse.down();
+  await page.mouse.move(start.screen.x + 30 * start.ratio, start.screen.y + 40 * start.ratio, { steps: 6 });
+  await page.mouse.up();
+  return page.evaluate(({ id, x, y, inBody }) => {
+    const item = state.elements.find(element => element.id === id);
+    return { inBody, selected: state.selected === id, selection: state.selection.length, tails: item.tails.length, moved: Math.abs(item.x - x) + Math.abs(item.y - y) };
+  }, { id: start.id, x: start.x, y: start.y, inBody: start.inBody });
+}
+
+async function resizeHandleOverAxis(page) {
+  const start = await page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [{ tip: { x: 0.5, y: 1.4 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    renderCanvas();
+    const point = handlePoints(item).find(handle => handle.name === "s");
+    const w = Math.max(1, Number(item.w) || 1), h = Math.max(1, Number(item.h) || 1);
+    const axisHit = findTailAxis(item, point);
+    const local = axisHit ? visualToLocal(item, axisHit.point) : null;
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return { id: item.id, ratio, h: item.h, axisHit: Boolean(axisHit), axisOutside: axisHit ? !bubbleBodyInside(item, w, h)(local.x * w, local.y * h) : false, handle: Boolean(findHandle(item, point)), screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
+  });
+  await page.mouse.move(start.screen.x, start.screen.y);
+  await page.mouse.down();
+  await page.mouse.move(start.screen.x, start.screen.y + 40 * start.ratio, { steps: 6 });
+  await page.mouse.up();
+  return page.evaluate(({ id, h, axisHit, axisOutside, handle }) => {
+    const item = state.elements.find(element => element.id === id);
+    return { axisHit, axisOutside, handle, selected: state.selected === id, tails: item.tails.length, grew: item.h - h };
+  }, { id: start.id, h: start.h, axisHit: start.axisHit, axisOutside: start.axisOutside, handle: start.handle });
+}
+
+async function rotateHandleOverAxis(page) {
+  const start = await page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [{ tip: { x: 0.5, y: -0.9 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    renderCanvas();
+    const point = rotationHandle(item);
+    const w = Math.max(1, Number(item.w) || 1), h = Math.max(1, Number(item.h) || 1);
+    const axisHit = findTailAxis(item, point);
+    const local = axisHit ? visualToLocal(item, axisHit.point) : null;
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return { id: item.id, ratio, rotation: Number(item.rotation) || 0, axisHit: Boolean(axisHit), axisOutside: axisHit ? !bubbleBodyInside(item, w, h)(local.x * w, local.y * h) : false, rotateHandle: Boolean(findRotationHandle(item, point)), screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
+  });
+  await page.mouse.move(start.screen.x, start.screen.y);
+  await page.mouse.down();
+  await page.mouse.move(start.screen.x + 40 * start.ratio, start.screen.y, { steps: 6 });
+  await page.mouse.up();
+  return page.evaluate(({ id, rotation, axisHit, axisOutside, rotateHandle }) => {
+    const item = state.elements.find(element => element.id === id);
+    return { axisHit, axisOutside, rotateHandle, selected: state.selected === id, tails: item.tails.length, turned: Math.abs((Number(item.rotation) || 0) - rotation) };
+  }, { id: start.id, rotation: start.rotation, axisHit: start.axisHit, axisOutside: start.axisOutside, rotateHandle: start.rotateHandle });
 }
 
 (async () => {
@@ -405,9 +497,30 @@ async function axisClickKeepsSelection(page) {
     assert.ok(Math.abs(tipInside.outside.tip.x - tipInside.before.x) > 0.01, "после выхода наружу кончик снова двигается");
 
     const axisClick = await axisClickKeepsSelection(page);
+    assert.equal(axisClick.inBody, false, "точка пробы лежит вне корпуса");
     assert.equal(axisClick.selected, true, "нажатие по оси не снимает выделение");
     assert.equal(axisClick.selection, 1, "выделен один элемент");
     assert.equal(axisClick.tails, 1, "хвост на месте");
+
+    const axisInside = await axisInsideBodyMovesBubble(page);
+    assert.equal(axisInside.inBody, true, "точка пробы лежит внутри корпуса");
+    assert.ok(axisInside.moved > 1, "нажатие по оси внутри корпуса двигает бабл");
+    assert.equal(axisInside.selected, true, "нажатие внутри корпуса не снимает выделение");
+    assert.equal(axisInside.tails, 1, "хвост на месте");
+
+    const resizeOverAxis = await resizeHandleOverAxis(page);
+    assert.equal(resizeOverAxis.axisHit, true, "ручка s лежит на оси хвоста");
+    assert.equal(resizeOverAxis.axisOutside, true, "точка оси под ручкой лежит вне корпуса");
+    assert.equal(resizeOverAxis.handle, true, "под указателем есть ручка ресайза");
+    assert.ok(resizeOverAxis.grew > 1, "ручка ресайза работает поверх оси");
+    assert.equal(resizeOverAxis.selected, true, "выделение сохранено");
+
+    const rotateOverAxis = await rotateHandleOverAxis(page);
+    assert.equal(rotateOverAxis.axisHit, true, "ручка поворота лежит на оси хвоста");
+    assert.equal(rotateOverAxis.axisOutside, true, "точка оси под ручкой лежит вне корпуса");
+    assert.equal(rotateOverAxis.rotateHandle, true, "под указателем есть ручка поворота");
+    assert.ok(rotateOverAxis.turned > 0.5, "ручка поворота работает поверх оси");
+    assert.equal(rotateOverAxis.selected, true, "выделение сохранено");
 
     assert.deepEqual(pageErrors, []);
     console.log("bubble_tail_browser_smoke: OK");
