@@ -25,7 +25,10 @@ def _to_number(value, fallback):
     if isinstance(value, bool):
         return fallback
     if isinstance(value, (int, float)):
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError:
+            return fallback
         return number if math.isfinite(number) else fallback
     if isinstance(value, str):
         text = value.strip()

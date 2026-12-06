@@ -838,22 +838,12 @@ def _draw_bubble_body(draw, element, scale, x, y, w, h):
         path_points = _cloud_path_points(shape == "double_cloud")
     if isinstance(path_points, list) and len(path_points) >= 3:
         sampled = []
-        for index, current in enumerate(path_points):
-            following = path_points[(index + 1) % len(path_points)]
-            p0 = (float(current.get("x", 0)), float(current.get("y", 0)))
-            p1 = (float(current.get("out_x", p0[0])), float(current.get("out_y", p0[1])))
-            p3 = (float(following.get("x", 0)), float(following.get("y", 0)))
-            p2 = (float(following.get("in_x", p3[0])), float(following.get("in_y", p3[1])))
-            for step in range(16):
-                t = step / 16.0
-                inverse = 1.0 - t
-                px = inverse**3 * p0[0] + 3 * inverse**2 * t * p1[0] + 3 * inverse * t**2 * p2[0] + t**3 * p3[0]
-                py = inverse**3 * p0[1] + 3 * inverse**2 * t * p1[1] + 3 * inverse * t**2 * p2[1] + t**3 * p3[1]
-                if element.get("flip_x"):
-                    px = 1.0 - px
-                if element.get("flip_y"):
-                    py = 1.0 - py
-                sampled.append((x + px * w, y + py * h))
+        for px, py in _sample_path_points(path_points):
+            if element.get("flip_x"):
+                px = 1.0 - px
+            if element.get("flip_y"):
+                py = 1.0 - py
+            sampled.append((x + px * w, y + py * h))
         draw.polygon(sampled, fill=255)
     elif shape == "rounded_rect":
         draw.rounded_rectangle(box, radius=int(min(w, h) * 0.18), fill=255)
@@ -881,6 +871,23 @@ def _draw_bubble_body(draw, element, scale, x, y, w, h):
         draw.ellipse(box, fill=255)
 
 
+def _sample_path_points(path_points):
+    sampled = []
+    for index, current in enumerate(path_points):
+        following = path_points[(index + 1) % len(path_points)]
+        p0 = (float(current.get("x", 0)), float(current.get("y", 0)))
+        p1 = (float(current.get("out_x", p0[0])), float(current.get("out_y", p0[1])))
+        p3 = (float(following.get("x", 0)), float(following.get("y", 0)))
+        p2 = (float(following.get("in_x", p3[0])), float(following.get("in_y", p3[1])))
+        for step in range(16):
+            t = step / 16.0
+            inverse = 1.0 - t
+            px = inverse**3 * p0[0] + 3 * inverse**2 * t * p1[0] + 3 * inverse * t**2 * p2[0] + t**3 * p3[0]
+            py = inverse**3 * p0[1] + 3 * inverse**2 * t * p1[1] + 3 * inverse * t**2 * p2[1] + t ** 3 * p3[1]
+            sampled.append((px, py))
+    return sampled
+
+
 def _resolved_bubble_path_points(element):
     path_points = element.get("path_points")
     if str(element.get("preset_id") or "") == "base-thought" and element.get("user_modified_path") is not True:
@@ -896,20 +903,7 @@ def _bubble_body_polygon(element, w, h):
     path_points = _resolved_bubble_path_points(element)
     if not path_points:
         return None
-    sampled = []
-    for index, current in enumerate(path_points):
-        following = path_points[(index + 1) % len(path_points)]
-        p0 = (float(current.get("x", 0)), float(current.get("y", 0)))
-        p1 = (float(current.get("out_x", p0[0])), float(current.get("out_y", p0[1])))
-        p3 = (float(following.get("x", 0)), float(following.get("y", 0)))
-        p2 = (float(following.get("in_x", p3[0])), float(following.get("in_y", p3[1])))
-        for step in range(16):
-            t = step / 16.0
-            inverse = 1.0 - t
-            px = inverse**3 * p0[0] + 3 * inverse**2 * t * p1[0] + 3 * inverse * t**2 * p2[0] + t**3 * p3[0]
-            py = inverse**3 * p0[1] + 3 * inverse**2 * t * p1[1] + 3 * inverse * t**2 * p2[1] + t**3 * p3[1]
-            sampled.append((px * w, py * h))
-    return sampled
+    return [(px * w, py * h) for px, py in _sample_path_points(path_points)]
 
 
 def _point_in_polygon(polygon, x, y):

@@ -106,3 +106,23 @@ def test_numeric_rule_matches_javascript():
         "axis": [],
         "exit": None,
     }
+
+
+def test_huge_integers_do_not_raise():
+    huge = json.loads('{"x": 1' + "0" * 400 + "}")
+    assert isinstance(huge["x"], int)
+    assert bubble_tail._to_number(huge["x"], None) is None
+    assert bubble_tail.normalize_tail({"tip": {"x": huge["x"], "y": 1}}, 100, 100) is None
+    assert bubble_tail.normalize_tail({"tip": {"x": "1e999", "y": 1}}, 100, 100) is None
+    assert bubble_tail.build_tail({"tip": {"x": huge["x"], "y": 1}}, 100, 100, lambda x, y: True) == {
+        "polygons": [],
+        "circles": [],
+        "axis": [],
+        "exit": None,
+    }
+    assert bubble_tail.build_tail({"tip": {"x": 0.5, "y": 1.18}}, 10**400, 100, lambda x, y: True) == {
+        "polygons": [],
+        "circles": [],
+        "axis": [],
+        "exit": None,
+    }
