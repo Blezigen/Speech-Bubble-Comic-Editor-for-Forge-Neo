@@ -35,11 +35,11 @@
 
 **Interfaces:**
 - Consumes: `BubbleTailCore.normalizeTail(tail, w, h)` → `{ tip, bends, baseW, tipW, taper, fillet, style }`; `BubbleTailCore.buildTail(tail, w, h, inside)` → `{ polygons, circles, axis, exit }`, где `axis` — массив `[x, y]` в логических единицах коробки; `localToVisual(item, x, y)` и `visualToLocal(item, point)` (доли коробки); `bubbleBodyInside(item, w, h)` → `(x, y) => boolean`; `pushUndo()`, `syncProperties()`, `render()`, `imagePoint(event)`.
-- Produces: `state.tailIndex` (активный хвост, по умолчанию `0`) и `state.tailBendIndex` (активный изгиб или `null`); `clampTailIndex(item)`; `tailBends(item, tailIndex)` → `[{ index, x, y }]`; `visualTailPoint(item, tailIndex = 0)`; `visualBendPoint(item, tailIndex, bendIndex)`; `tailAxisPoints(item, tailIndex)` → массив точек документа; `findTailHandle(item, point)` → `{ tailIndex, point }` или `null`; `findTailBendHandle(item, point)` → `{ tailIndex, bendIndex, point }` или `null`; `findTailAxis(item, point)` → `{ tailIndex, sampleIndex, distance, point }` или `null`; `tailGeometry(item, w, h)`, `tailGeometryFor(item, w, h)`, `tailShapes(item, w, h)`; режимы перетаскивания `"tail"` (`{ item, tailIndex }`) и `"tail-bend"` (`{ item, tailIndex, bendIndex }`).
+- Produces: `state.tailIndex` (активный хвост, по умолчанию `0`) и `state.tailBendIndex` (активный изгиб или `null`); `clampTailIndex(item)`; `tailBends(item, tailIndex)` → `[{ index, x, y }]`; `visualTailPoint(item, tailIndex = 0)`; `visualBendPoint(item, tailIndex, bendIndex)`; `tailAxisPoints(item, tailIndex)` → массив точек документа; `findTailHandle(item, point)` → `{ tailIndex, point }` или `null`; `findTailBendHandle(item, point)` → `{ tailIndex, bendIndex, point }` или `null`; `findTailAxis(item, point)` → `{ tailIndex, sampleIndex, distance, point, outside }` или `null`, где `outside` — `true`, если ближайшая точка оси лежит вне корпуса бабла; `tailGeometry(item, w, h)`, `tailGeometryFor(item, w, h)`, `tailShapes(item, w, h)`; режимы перетаскивания `"tail"` (`{ item, tailIndex }`) и `"tail-bend"` (`{ item, tailIndex, bendIndex }`).
 
-- [ ] **Step 1: Добавить в смоук три проверки**
+- [ ] **Step 1: Добавить в смоук шесть проверок**
 
-В `tests/bubble_tail_browser_smoke.cjs` перед блоком `(async () => {` добавить три функции:
+В `tests/bubble_tail_browser_smoke.cjs` перед блоком `(async () => {` добавить шесть функций:
 
 ```js
 async function bendDrag(page) {
@@ -122,17 +122,109 @@ async function axisClickKeepsSelection(page) {
     renderCanvas();
     const axis = tailAxisPoints(item, 0);
     const point = axis[Math.floor(axis.length * 0.7)];
+    const w = Math.max(1, Number(item.w) || 1), h = Math.max(1, Number(item.h) || 1);
+    const local = visualToLocal(item, point);
     const rect = canvas.getBoundingClientRect();
     const ratio = rect.width / state.width;
-    return { id: item.id, ratio, screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
+    return { id: item.id, ratio, inBody: bubbleBodyInside(item, w, h)(local.x * w, local.y * h), screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
   });
   await page.mouse.move(start.screen.x, start.screen.y);
   await page.mouse.down();
   await page.mouse.up();
-  return page.evaluate(id => {
+  return page.evaluate(({ id, inBody }) => {
     const item = state.elements.find(element => element.id === id);
-    return { selected: state.selected === id, selection: state.selection.length, tails: item.tails.length };
-  }, start.id);
+    return { inBody, selected: state.selected === id, selection: state.selection.length, tails: item.tails.length };
+  }, { id: start.id, inBody: start.inBody });
+}
+
+async function axisInsideBodyMovesBubble(page) {
+  const start = await page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [{ tip: { x: 0.05, y: 1.18 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    renderCanvas();
+    const axis = tailAxisPoints(item, 0);
+    const point = axis[Math.floor(axis.length * 0.2)];
+    const w = Math.max(1, Number(item.w) || 1), h = Math.max(1, Number(item.h) || 1);
+    const local = visualToLocal(item, point);
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return { id: item.id, ratio, x: item.x, y: item.y, inBody: bubbleBodyInside(item, w, h)(local.x * w, local.y * h), screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
+  });
+  await page.mouse.move(start.screen.x, start.screen.y);
+  await page.mouse.down();
+  await page.mouse.move(start.screen.x + 30 * start.ratio, start.screen.y + 40 * start.ratio, { steps: 6 });
+  await page.mouse.up();
+  return page.evaluate(({ id, x, y, inBody }) => {
+    const item = state.elements.find(element => element.id === id);
+    return { inBody, selected: state.selected === id, selection: state.selection.length, tails: item.tails.length, moved: Math.abs(item.x - x) + Math.abs(item.y - y) };
+  }, { id: start.id, x: start.x, y: start.y, inBody: start.inBody });
+}
+
+async function resizeHandleOverAxis(page) {
+  const start = await page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [{ tip: { x: 0.5, y: 1.4 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    renderCanvas();
+    const point = handlePoints(item).find(handle => handle.name === "s");
+    const w = Math.max(1, Number(item.w) || 1), h = Math.max(1, Number(item.h) || 1);
+    const axisHit = findTailAxis(item, point);
+    const local = axisHit ? visualToLocal(item, axisHit.point) : null;
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return { id: item.id, ratio, h: item.h, axisHit: Boolean(axisHit), axisOutside: axisHit ? !bubbleBodyInside(item, w, h)(local.x * w, local.y * h) : false, handle: Boolean(findHandle(item, point)), screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
+  });
+  await page.mouse.move(start.screen.x, start.screen.y);
+  await page.mouse.down();
+  await page.mouse.move(start.screen.x, start.screen.y + 40 * start.ratio, { steps: 6 });
+  await page.mouse.up();
+  return page.evaluate(({ id, h, axisHit, axisOutside, handle }) => {
+    const item = state.elements.find(element => element.id === id);
+    return { axisHit, axisOutside, handle, selected: state.selected === id, tails: item.tails.length, grew: item.h - h };
+  }, { id: start.id, h: start.h, axisHit: start.axisHit, axisOutside: start.axisOutside, handle: start.handle });
+}
+
+async function rotateHandleOverAxis(page) {
+  const start = await page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [{ tip: { x: 0.5, y: -0.9 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    renderCanvas();
+    const point = rotationHandle(item);
+    const w = Math.max(1, Number(item.w) || 1), h = Math.max(1, Number(item.h) || 1);
+    const axisHit = findTailAxis(item, point);
+    const local = axisHit ? visualToLocal(item, axisHit.point) : null;
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return { id: item.id, ratio, rotation: Number(item.rotation) || 0, axisHit: Boolean(axisHit), axisOutside: axisHit ? !bubbleBodyInside(item, w, h)(local.x * w, local.y * h) : false, rotateHandle: Boolean(findRotationHandle(item, point)), screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
+  });
+  await page.mouse.move(start.screen.x, start.screen.y);
+  await page.mouse.down();
+  await page.mouse.move(start.screen.x + 40 * start.ratio, start.screen.y, { steps: 6 });
+  await page.mouse.up();
+  return page.evaluate(({ id, rotation, axisHit, axisOutside, rotateHandle }) => {
+    const item = state.elements.find(element => element.id === id);
+    return { axisHit, axisOutside, rotateHandle, selected: state.selected === id, tails: item.tails.length, turned: Math.abs((Number(item.rotation) || 0) - rotation) };
+  }, { id: start.id, rotation: start.rotation, axisHit: start.axisHit, axisOutside: start.axisOutside, rotateHandle: start.rotateHandle });
 }
 ```
 
@@ -151,9 +243,30 @@ async function axisClickKeepsSelection(page) {
     assert.ok(Math.abs(tipInside.outside.tip.x - tipInside.before.x) > 0.01, "после выхода наружу кончик снова двигается");
 
     const axisClick = await axisClickKeepsSelection(page);
+    assert.equal(axisClick.inBody, false, "точка пробы лежит вне корпуса");
     assert.equal(axisClick.selected, true, "нажатие по оси не снимает выделение");
     assert.equal(axisClick.selection, 1, "выделен один элемент");
     assert.equal(axisClick.tails, 1, "хвост на месте");
+
+    const axisInside = await axisInsideBodyMovesBubble(page);
+    assert.equal(axisInside.inBody, true, "точка пробы лежит внутри корпуса");
+    assert.ok(axisInside.moved > 1, "нажатие по оси внутри корпуса двигает бабл");
+    assert.equal(axisInside.selected, true, "нажатие внутри корпуса не снимает выделение");
+    assert.equal(axisInside.tails, 1, "хвост на месте");
+
+    const resizeOverAxis = await resizeHandleOverAxis(page);
+    assert.equal(resizeOverAxis.axisHit, true, "ручка s лежит на оси хвоста");
+    assert.equal(resizeOverAxis.axisOutside, true, "точка оси под ручкой лежит вне корпуса");
+    assert.equal(resizeOverAxis.handle, true, "под указателем есть ручка ресайза");
+    assert.ok(resizeOverAxis.grew > 1, "ручка ресайза работает поверх оси");
+    assert.equal(resizeOverAxis.selected, true, "выделение сохранено");
+
+    const rotateOverAxis = await rotateHandleOverAxis(page);
+    assert.equal(rotateOverAxis.axisHit, true, "ручка поворота лежит на оси хвоста");
+    assert.equal(rotateOverAxis.axisOutside, true, "точка оси под ручкой лежит вне корпуса");
+    assert.equal(rotateOverAxis.rotateHandle, true, "под указателем есть ручка поворота");
+    assert.ok(rotateOverAxis.turned > 0.5, "ручка поворота работает поверх оси");
+    assert.equal(rotateOverAxis.selected, true, "выделение сохранено");
 ```
 
 - [ ] **Step 2: Запустить смоук и убедиться, что он падает**
@@ -244,7 +357,7 @@ if(state.selection.length!==1){state.vectorEditId=null;state.vectorAnchorIndex=n
 ```js
     function findTailHandle(item,point){if(item.type!=="bubble"||!Array.isArray(item.tails)||!item.tails.length)return null;const radius=28/state.zoom;for(let index=0;index<item.tails.length;index+=1){const handle=visualTailPoint(item,index);if(handle&&Math.hypot(point.x-handle.x,point.y-handle.y)<=radius)return{tailIndex:index,point:handle};}return null;}
     function findTailBendHandle(item,point){if(item.type!=="bubble"||!Array.isArray(item.tails)||!item.tails.length)return null;const radius=20/state.zoom,tailIndex=clampTailIndex(item);for(const bend of tailBends(item,tailIndex)){const handle=localToVisual(item,Math.max(-2,Math.min(3,bend.x)),Math.max(-2,Math.min(3,bend.y)));if(Math.hypot(point.x-handle.x,point.y-handle.y)<=radius)return{tailIndex,bendIndex:bend.index,point:handle};}return null;}
-    function findTailAxis(item,point){if(item.type!=="bubble"||!Array.isArray(item.tails)||!item.tails.length)return null;const tailIndex=clampTailIndex(item),axis=tailAxisPoints(item,tailIndex),tolerance=12/state.zoom;let best=null;for(let index=0;index<axis.length-1;index+=1){const a=axis[index],b=axis[index+1],dx=b.x-a.x,dy=b.y-a.y,length=dx*dx+dy*dy,t=length>0?Math.max(0,Math.min(1,((point.x-a.x)*dx+(point.y-a.y)*dy)/length)):0,x=a.x+dx*t,y=a.y+dy*t,distance=Math.hypot(point.x-x,point.y-y);if(distance<=tolerance&&(!best||distance<best.distance))best={tailIndex,sampleIndex:index+t,distance,point:{x,y}};}return best;}
+    function findTailAxis(item,point){if(item.type!=="bubble"||!Array.isArray(item.tails)||!item.tails.length)return null;const tailIndex=clampTailIndex(item),axis=tailAxisPoints(item,tailIndex),tolerance=12/state.zoom,w=Math.max(1,Number(item.w)||1),h=Math.max(1,Number(item.h)||1),inside=bubbleBodyInside(item,w,h);let best=null;for(let index=0;index<axis.length-1;index+=1){const a=axis[index],b=axis[index+1],dx=b.x-a.x,dy=b.y-a.y,length=dx*dx+dy*dy,t=length>0?Math.max(0,Math.min(1,((point.x-a.x)*dx+(point.y-a.y)*dy)/length)):0,x=a.x+dx*t,y=a.y+dy*t,distance=Math.hypot(point.x-x,point.y-y);if(distance<=tolerance&&(!best||distance<best.distance)){const local=visualToLocal(item,{x,y});best={tailIndex,sampleIndex:index+t,distance,point:{x,y},outside:!inside(local.x*w,local.y*h)};}}return best;}
 ```
 
 Заменить в `renderCanvas()` блок отрисовки ручки кончика (строка 2636, начинается с `if(items.length===1&&selected&&!selected.locked&&selected.type==="bubble"&&Array.isArray(selected.tails)&&selected.tails.length&&!state.vectorEditId){`) на:
@@ -289,8 +402,10 @@ selectedInteractionHit=emphasisCenterHandle||vectorHandle||frameMoveHandleHit||t
 3. Перед строкой `if(event.altKey){const isolated=findHit(p,true);` вставить
 
 ```js
-      if(tailAxisHit){state.drag=null;event.preventDefault();return;}
+      if(tailAxisHit&&tailAxisHit.outside&&!rotateHandle&&!handle){state.drag=null;event.preventDefault();return;}
 ```
+
+Перехват срабатывает только вне корпуса: внутри корпуса нажатие по оси доходит до обычного перетаскивания бабла, а ручки ресайза и поворота имеют приоритет над осью.
 
 4. Заменить
 
@@ -483,6 +598,8 @@ node tests/bubble_tail_browser_smoke.cjs
 ```
 
 Удаление изгиба двойным кликом вызывает `removeTailBend(..., false)`: запись в историю отмены уже сделал `pointerdown` ручки изгиба.
+
+Двойной клик добавляет изгиб по всей оси, включая участок внутри корпуса: `findTailAxis` в этом обработчике не фильтруется по `outside`.
 
 - [ ] **Step 5: Клавиша Delete**
 
