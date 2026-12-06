@@ -34,6 +34,7 @@ from speech_bubble_forge.asset_catalog import (
     reload_sfx_asset_catalog,
 )
 from speech_bubble_forge import asset_catalog
+from speech_bubble_forge import bubble_tail
 from speech_bubble_forge.user_assets import resolve_user_asset_path
 
 DEFAULT_LAYOUT = {
@@ -967,19 +968,64 @@ def _bubble_body_contains(element, x, y, w, h):
     return _ellipse_contains(x, y, w / 2, h / 2, w / 2, h / 2)
 
 
+def _tail_shapes(element, scale):
+    """Tail polygons and thought circles in document coordinates.
+
+    A list in element["tails"] uses the tail core; anything else keeps the legacy
+    triangle and thought circles for the old editor page.
+    """
+    tails = element.get("tails")
+    if not isinstance(tails, list):
+        circles = _thought_tail_circles(element, scale) if str(element.get("tail_style") or "pointed") == "dots" else []
+        return _all_tail_point_sets(element, scale), circles
+    x = float(element.get("x", 0)) * scale
+    y = float(element.get("y", 0)) * scale
+    w = max(1.0, float(element.get("w", 1)) * scale)
+    h = max(1.0, float(element.get("h", 1)) * scale)
+    # The core works in logical box units, so the flips use the unscaled box while
+    # the offsets and the sizes are already scaled.
+    logical_w = max(1.0, float(element.get("w", 1)))
+    logical_h = max(1.0, float(element.get("h", 1)))
+    flip_x = bool(element.get("flip_x"))
+    flip_y = bool(element.get("flip_y"))
+    body_polygon = _bubble_body_polygon(element, logical_w, logical_h)
+
+    def to_document(point):
+        px, py = point
+        return (
+            x + w * (1.0 - px / logical_w if flip_x else px / logical_w),
+            y + h * (1.0 - py / logical_h if flip_y else py / logical_h),
+        )
+
+    def inside(px, py):
+        if body_polygon:
+            return _point_in_polygon(body_polygon, px, py)
+        return _bubble_body_contains(element, px, py, logical_w, logical_h)
+
+    polygons = []
+    circles = []
+    for tail in tails:
+        result = bubble_tail.build_tail(tail, logical_w, logical_h, inside)
+        for polygon in result["polygons"]:
+            polygons.append([to_document(point) for point in polygon])
+        for center_x, center_y, radius in result["circles"]:
+            center = to_document((center_x, center_y))
+            circles.append((center[0], center[1], radius * scale))
+    return polygons, circles
+
+
 def _bubble_shape_masks(layer_size, element, scale):
     x = float(element.get("x", 0)) * scale
     y = float(element.get("y", 0)) * scale
     w = max(1.0, float(element.get("w", 1)) * scale)
     h = max(1.0, float(element.get("h", 1)) * scale)
-    tail_style = str(element.get("tail_style") or "pointed")
     mask = Image.new("L", layer_size, 0)
     draw = ImageDraw.Draw(mask)
-    for tail_points in _all_tail_point_sets(element, scale):
+    polygons, circles = _tail_shapes(element, scale)
+    for tail_points in polygons:
         draw.polygon(tail_points, fill=255)
-    if tail_style == "dots":
-        for cx, cy, radius in _thought_tail_circles(element, scale):
-            draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=255)
+    for cx, cy, radius in circles:
+        draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=255)
     body_mask = Image.new("L", layer_size, 0)
     _draw_bubble_body(ImageDraw.Draw(body_mask), element, scale, x, y, w, h)
     return ImageChops.lighter(mask, body_mask), body_mask

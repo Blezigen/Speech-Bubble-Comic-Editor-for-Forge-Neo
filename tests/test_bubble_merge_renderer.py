@@ -314,13 +314,25 @@ def test_double_stroke_keeps_three_band_union_outline():
 
 def test_tails_and_thought_dots_join_the_union_mask():
     parent = _bubble(100, 100, True, fill="#ff0000")
-    child = _bubble(300, 140, True, fill="#00ff00", tail="bottom-right")
+    child = _bubble(
+        300,
+        140,
+        True,
+        fill="#00ff00",
+        tails=[{"tip": {"x": 0.95, "y": 1.18}, "bends": [], "base_width": 0.28, "tip_width": 0, "taper": 2, "fillet": 0.09, "style": "pointed"}],
+    )
     overlay = _render([parent, child])
+    polygons, _circles = renderer._tail_shapes(child, 1)
+    quads = [polygon for polygon in polygons if len(polygon) == 4]
+    assert len(quads) == 24
+    # Последний четырёхугольник с дальней кромкой не уже 8 px лежит уже за корпусом:
+    # средний четырёхугольник находится внутри тела и ничего не проверяет.
+    wide = [quad for quad in quads if (quad[1][0] - quad[2][0]) ** 2 + (quad[1][1] - quad[2][1]) ** 2 >= 64]
+    probe = wide[-1]
+    axis_x = int(round((probe[0][0] + probe[2][0]) / 2))
+    axis_y = int(round((probe[0][1] + probe[2][1]) / 2))
     tip_x = int(300 + 0.95 * 380)
     tip_y = int(140 + 1.18 * 245)
-    # A point on the tail axis, close to the tip but covered by the fill.
-    axis_x = int(300 + 0.95 * 380 * 0.8 + 380 / 2 * 0.2)
-    axis_y = int(140 + 1.18 * 245 * 0.8 + 245 / 2 * 0.2)
     # The tail belongs to the merged figure and is filled with the parent colour.
     assert overlay.getpixel((axis_x, axis_y)) == (255, 0, 0, 255)
     # The union outline wraps around the tail tip.
@@ -328,20 +340,41 @@ def test_tails_and_thought_dots_join_the_union_mask():
     # The colour of the child is never drawn.
     assert _count_pixels(overlay, lambda r, g, b: g > 180 and r < 90 and b < 90) == 0
     # The thought dots belong to the union mask and take the parent colour.
-    dotted = _bubble(300, 140, True, fill="#00ff00", tail="bottom-right", tail_style="dots")
+    dotted = _bubble(
+        300,
+        140,
+        True,
+        fill="#00ff00",
+        tails=[{"tip": {"x": 0.95, "y": 1.18}, "bends": [], "base_width": 0.28, "tip_width": 0, "taper": 2, "fillet": 0.09, "style": "dots"}],
+    )
     overlay = _render([parent, dotted])
-    for center_x, center_y, _radius in renderer._thought_tail_circles(dotted, 1):
+    _polygons, circles = renderer._tail_shapes(dotted, 1)
+    assert len(circles) == 2
+    for center_x, center_y, _radius in circles:
         assert overlay.getpixel((int(center_x), int(center_y))) == (255, 0, 0, 255)
 
 
 def test_tails_do_not_take_part_in_the_overlap_test():
     parent = _bubble(100, 100, True, fill="#ff0000")
     # The body of the child is far away, but its long tail reaches into the parent body.
-    child = _bubble(560, 300, True, fill="#00ff00", tail="left", tail_tip_x=-0.5526, tail_tip_y=0.0)
+    child = _bubble(
+        560,
+        300,
+        True,
+        fill="#00ff00",
+        tails=[{"tip": {"x": -0.5526, "y": 0.0}, "bends": [], "base_width": 0.28, "tip_width": 0.08, "taper": 1.0, "fillet": 0, "style": "pointed"}],
+    )
     assert renderer._bubble_merge_groups([parent, child], 1, "single") == {}
     overlay = _render([parent, child])
+    polygons, _circles = renderer._tail_shapes(child, 1)
+    quads = [polygon for polygon in polygons if len(polygon) == 4]
+    assert len(polygons) == 24 and len(quads) == 24
+    wide = [quad for quad in quads if (quad[1][0] - quad[2][0]) ** 2 + (quad[1][1] - quad[2][1]) ** 2 >= 64]
+    probe = wide[-1]
+    tail_x = int(round((probe[0][0] + probe[2][0]) / 2))
+    tail_y = int(round((probe[0][1] + probe[2][1]) / 2))
     # The tail crosses the body of the parent...
-    assert overlay.getpixel((350, 300))[:3] == (0, 255, 0)
+    assert overlay.getpixel((tail_x, tail_y))[:3] == (0, 255, 0)
     # ...but the bodies do not intersect, so the child keeps its own outline.
     assert _dark_pixels(overlay, (743, 293, 757, 300)) > 0
 

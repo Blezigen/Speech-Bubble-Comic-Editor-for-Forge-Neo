@@ -1,4 +1,5 @@
 import json
+import math
 import sys
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -39,6 +40,7 @@ def _element(entry):
         "flip_x": entry["flip_x"],
         "flip_y": entry["flip_y"],
         "visible": True,
+        "tails": [entry["tail"]],
     }
     if entry.get("path_points"):
         element["path_points"] = entry["path_points"]
@@ -126,3 +128,168 @@ def test_huge_integers_do_not_raise():
         "axis": [],
         "exit": None,
     }
+
+def _classify(pixel):
+    red, green, blue, alpha = pixel
+    if alpha < 40:
+        return "empty"
+    if red < 80 and green < 80 and blue < 80:
+        return "stroke"
+    if red > 200 and green > 200 and blue > 200:
+        return "fill"
+    return "mixed"
+
+
+def _render(elements, width=800, height=500):
+    layout = {"version": 1, "elements": elements}
+    overlay, _layout = renderer.render_overlay(width, height, json.dumps(layout), supersample=1)
+    return overlay
+
+
+def _probe_pixel(probe):
+    # Как Math.round в браузерном смоуке: .5 округляется вверх, а не банковским правилом.
+    return int(math.floor(probe["x"] + 0.5)), int(math.floor(probe["y"] + 0.5))
+
+
+def _tail_bounds(polygons, circles, margin=2):
+    xs = [point[0] for polygon in polygons for point in polygon]
+    ys = [point[1] for polygon in polygons for point in polygon]
+    for center_x, center_y, radius in circles:
+        xs += [center_x - radius, center_x + radius]
+        ys += [center_y - radius, center_y + radius]
+    return (
+        int(math.floor(min(xs))) - margin,
+        int(math.floor(min(ys))) - margin,
+        int(math.ceil(max(xs))) + margin,
+        int(math.ceil(max(ys))) + margin,
+    )
+
+
+def _quads(polygons):
+    return [polygon for polygon in polygons if len(polygon) == 4]
+
+
+def test_pillow_matches_the_canvas_probe_classes():
+    assert sum(len(entry["probes"]) for entry in CASES) == 28
+    for entry in CASES:
+        overlay = _render([_element(entry)])
+        for probe in entry["probes"]:
+            px, py = _probe_pixel(probe)
+            allowed = {"empty"} if probe["expect"] == "empty" else {probe["expect"], "mixed"}
+            assert _classify(overlay.getpixel((px, py))) == probe["expect"], f"{entry['name']}: {probe['name']} — центр пробы"
+            for dx in range(-2, 3):
+                for dy in range(-2, 3):
+                    kind = _classify(overlay.getpixel((px + dx, py + dy)))
+                    assert kind in allowed, f"{entry['name']}: {probe['name']} — окно 5×5"
+
+
+def test_union_mask_has_no_hairline_gaps():
+    for entry in CASES:
+        element = _element(entry)
+        polygons, circles = renderer._tail_shapes(element, 1)
+        mask, _body_mask = renderer._bubble_shape_masks((800, 500), element, 1)
+        pixels = mask.load()
+        width, height = mask.size
+        left, top, right, bottom = _tail_bounds(polygons, circles)
+        hairlines = 0
+        for y in range(max(1, top), min(height - 1, bottom)):
+            for x in range(max(1, left), min(width - 1, right)):
+                if pixels[x, y] == 0 and (
+                    (pixels[x - 1, y] == 255 and pixels[x + 1, y] == 255)
+                    or (pixels[x, y - 1] == 255 and pixels[x, y + 1] == 255)
+                ):
+                    hairlines += 1
+        assert hairlines == 0, f"{entry['name']}: {hairlines} однопиксельных щелей в области хвоста"
+
+
+def test_wide_tail_seams_are_closed():
+    for entry in CASES:
+        element = _element(entry)
+        polygons, _circles = renderer._tail_shapes(element, 1)
+        quads = _quads(polygons)
+        if len(quads) < 2:
+            continue
+        mask, _body_mask = renderer._bubble_shape_masks((800, 500), element, 1)
+        pixels = mask.load()
+        for index in range(len(quads) - 1):
+            first, second = quads[index], quads[index + 1]
+            start, end = first[1], first[2]
+            if math.hypot(end[0] - start[0], end[1] - start[1]) < 8:
+                continue  # у острого кончика лента уже пикселя
+            assert (second[0], second[3]) == (start, end), f"{entry['name']}: кромка {index} не совпадает с соседом"
+            for step in range(40, 361):
+                ratio = step / 400.0
+                x = int(round(start[0] + (end[0] - start[0]) * ratio))
+                y = int(round(start[1] + (end[1] - start[1]) * ratio))
+                assert pixels[x, y] == 255, f"{entry['name']}: щель на поперечной кромке {index}"
+
+
+def test_legacy_tail_fields_still_render_the_triangle():
+    element = {
+        "type": "bubble",
+        "shape": "oval",
+        "x": 100,
+        "y": 100,
+        "w": 380,
+        "h": 245,
+        "rotation": 0,
+        "opacity": 1,
+        "fill": "#ffffff",
+        "stroke": "#111111",
+        "stroke_width": 5,
+        "stroke_style": "solid",
+        "visible": True,
+        "tail": "bottom-right",
+        "tail_style": "pointed",
+    }
+    polygons, circles = renderer._tail_shapes(element, 1)
+    assert circles == []
+    assert len(polygons) == 1 and len(polygons[0]) == 3
+    base_x = (polygons[0][0][0] + polygons[0][1][0]) / 2
+    base_y = (polygons[0][0][1] + polygons[0][1][1]) / 2
+    tip_x, tip_y = polygons[0][2]
+    probe = (int(round(base_x + (tip_x - base_x) * 0.8)), int(round(base_y + (tip_y - base_y) * 0.8)))
+    assert _classify(_render([element]).getpixel(probe)) == "fill"
+
+
+def test_tails_take_priority_over_legacy_fields():
+    element = _element(next(entry for entry in CASES if entry["name"] == "oval-default"))
+    element["tail"] = "top-right"
+    element["tail_style"] = "pointed"
+    element["tail_tip_x"] = 0.95
+    element["tail_tip_y"] = -0.18
+    polygons, circles = renderer._tail_shapes(element, 1)
+    assert circles == []
+    assert len(_quads(polygons)) == 24
+    ys = [point[1] for polygon in polygons for point in polygon]
+    # Кончик новой модели — внизу слева; старый кончик был бы на y ≈ 55.9.
+    assert max(ys) > 380
+    assert min(ys) > 100
+
+
+def test_thought_dots_render_from_tails():
+    entry = next(case for case in CASES if case["name"] == "thought-dots")
+    element = _element(entry)
+    element["tail"] = "top-right"
+    element["tail_style"] = "pointed"
+    polygons, circles = renderer._tail_shapes(element, 1)
+    assert polygons == []
+    assert len(circles) == 2
+    assert abs(circles[0][2] - 0.072 * 270) < 1e-6
+    assert abs(circles[1][2] - 0.038 * 270) < 1e-6
+    overlay = _render([element])
+    for center_x, center_y, _radius in circles:
+        assert _classify(overlay.getpixel(_probe_pixel({"x": center_x, "y": center_y}))) == "fill"
+
+
+def test_ribbon_tail_on_a_path_body():
+    entry = next(case for case in CASES if case["name"] == "thought-dots")
+    element = _element(entry)
+    element["tails"] = [{"tip": {"x": 0.05, "y": 1.18}, "bends": [], "style": "pointed"}]
+    polygons, circles = renderer._tail_shapes(element, 1)
+    assert circles == []
+    assert len(_quads(polygons)) > 1
+    lowest = max((point for polygon in polygons for point in polygon), key=lambda point: point[1])
+    assert abs(lowest[0] - (entry["x"] + entry["w"] * 0.05)) < 0.5
+    assert abs(lowest[1] - (entry["y"] + entry["h"] * 1.18)) < 0.5
+
