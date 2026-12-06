@@ -609,6 +609,119 @@ async function tailPanel(page) {
   return { first, second, wide, clamped, dotted, auto, added, removed, typed, committed, custom };
 }
 
+async function renderPassFailureClearsCache(page) {
+  return page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [{ tip: { x: 0.05, y: 1.18 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    renderCanvas();
+    // The frame fails inside the pass: the axis helper throws while the tail overlay is drawn.
+    const original = window.tailAxisPoints;
+    window.tailAxisPoints = () => { throw new Error("render pass boom"); };
+    let threw = false;
+    let message = "";
+    try { renderCanvas(); } catch (error) { threw = true; message = error.message; }
+    const passAfterFailure = tailGeometryPass;
+    const cacheAfterFailure = tailGeometryPassCache.size;
+    window.tailAxisPoints = original;
+    item.tails[0].tip = { x: 0.95, y: 1.18 };
+    const stale = JSON.stringify(tailShapes(item, item.w, item.h).polygons);
+    const fresh = JSON.stringify(tailShapes({ ...item, id: "fresh-tail-geometry" }, item.w, item.h).polygons);
+    renderCanvas();
+    const passAfterFrame = tailGeometryPass;
+    const cacheAfterFrame = tailGeometryPassCache.size;
+    const next = JSON.stringify(tailShapes(item, item.w, item.h).polygons);
+    return {
+      threw,
+      message,
+      passAfterFailure,
+      cacheAfterFailure,
+      staleMatchesFresh: stale === fresh,
+      passAfterFrame,
+      cacheAfterFrame,
+      nextMatchesFresh: next === fresh,
+    };
+  });
+}
+
+async function comicModeAxisKeepsSelection(page) {
+  const start = await page.evaluate(() => {
+    const saved = { selection: state.selection.slice(), selected: state.selected, tailIndex: state.tailIndex, tailBendIndex: state.tailBendIndex };
+    switchEditorWorkspace("comic");
+    comicEditor.setActive(true, { switchWorkspace: false, recordUndo: false, fitView: false, notify: false });
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 120; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [{ tip: { x: 0.05, y: 1.8 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    renderCanvas();
+    const axis = tailAxisPoints(item, 0);
+    const outsidePoint = axis[Math.floor(axis.length * 0.5)];
+    const insidePoint = axis[Math.floor(axis.length * 0.1)];
+    const outsideHit = findTailAxis(item, outsidePoint);
+    const insideHit = findTailAxis(item, insidePoint);
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return {
+      saved,
+      id: item.id,
+      ratio,
+      x: item.x,
+      y: item.y,
+      comicMode: comicEditor.isActive(),
+      axisHit: Boolean(outsideHit),
+      axisOutside: outsideHit ? outsideHit.outside : null,
+      axisInside: insideHit ? !insideHit.outside : null,
+      outsideScreen: { x: rect.left + outsidePoint.x * ratio, y: rect.top + outsidePoint.y * ratio },
+      insideScreen: { x: rect.left + insidePoint.x * ratio, y: rect.top + insidePoint.y * ratio },
+      probePoint: {
+        hit: findHit(outsidePoint)?.id || null,
+        tailHandle: Boolean(findTailHandle(item, outsidePoint)),
+        bendHandle: Boolean(findTailBendHandle(item, outsidePoint)),
+      },
+    };
+  });
+  await page.mouse.move(start.outsideScreen.x, start.outsideScreen.y);
+  await page.mouse.down();
+  await page.mouse.up();
+  const afterClick = await page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    return { selected: state.selected === id, selection: state.selection.length, tails: item.tails.length, bends: item.tails[0].bends.length };
+  }, start.id);
+  await page.mouse.dblclick(start.outsideScreen.x, start.outsideScreen.y);
+  const afterDoubleClick = await page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    return { selected: state.selected === id, selection: state.selection.length, tails: item.tails.length, bends: item.tails[0].bends.length };
+  }, start.id);
+  await page.mouse.move(start.insideScreen.x, start.insideScreen.y);
+  await page.mouse.down();
+  await page.mouse.move(start.insideScreen.x + 30 * start.ratio, start.insideScreen.y + 40 * start.ratio, { steps: 6 });
+  await page.mouse.up();
+  const afterInsideDrag = await page.evaluate(({ id, x, y }) => {
+    const item = state.elements.find(element => element.id === id);
+    return { selected: state.selected === id, selection: state.selection.length, moved: Math.abs(item.x - x) + Math.abs(item.y - y), tails: item.tails.length, bends: item.tails[0].bends.length };
+  }, { id: start.id, x: start.x, y: start.y });
+  await page.evaluate(saved => {
+    comicEditor.setActive(false, { switchWorkspace: false, recordUndo: false, fitView: false, notify: false });
+    switchEditorWorkspace("single");
+    setSelection(saved.selection, saved.selected);
+    state.tailIndex = saved.tailIndex;
+    state.tailBendIndex = saved.tailBendIndex;
+    renderCanvas();
+  }, start.saved);
+  return { start, afterClick, afterDoubleClick, afterInsideDrag };
+}
+
 (async () => {
   const server = spawn(process.env.PYTHON || "python", ["-u", "tests/serve_browser_test.py"], { cwd: path.resolve(__dirname, "..") });
   server.stderr.on("data", () => {});
@@ -774,6 +887,32 @@ async function tailPanel(page) {
     assert.equal(panel.committed.tails[1].tip_width, 0.28, "после фиксации Tip Width зажат до Base Width");
     assert.equal(panel.custom.value, "custom", "нестандартный кончик показывается как custom");
     assert.equal(panel.custom.disabled, true, "вариант custom недоступен для выбора");
+
+    const frame = await renderPassFailureClearsCache(page);
+    assert.equal(frame.threw, true, "исключение в проходе кадра не проглочено");
+    assert.equal(frame.passAfterFailure, 0, "проход кадра сброшен после исключения");
+    assert.equal(frame.cacheAfterFailure, 0, "кэш кадра очищен после исключения");
+    assert.equal(frame.staleMatchesFresh, true, "вне прохода геометрия соответствует изменённому хвосту");
+    assert.equal(frame.passAfterFrame, 0, "следующий кадр сбрасывает проход");
+    assert.equal(frame.cacheAfterFrame, 0, "следующий кадр очищает кэш");
+    assert.equal(frame.nextMatchesFresh, true, "следующий кадр пересчитывает геометрию");
+
+    const comic = await comicModeAxisKeepsSelection(page);
+    assert.equal(comic.start.comicMode, true, "комик-редактор активен");
+    assert.equal(comic.start.axisHit, true, "точка пробы лежит на оси хвоста");
+    assert.equal(comic.start.axisOutside, true, "точка проби лежит вне корпуса");
+    assert.equal(comic.start.probePoint.hit, null, "точка пробы не попадает ни в один слой");
+    assert.equal(comic.start.probePoint.tailHandle, false, "точка пробы не совпадает с ручкой кончика");
+    assert.equal(comic.start.probePoint.bendHandle, false, "точка пробы не совпадает с ручкой изгиба");
+    assert.equal(comic.start.axisInside, true, "вторая точка пробы лежит внутри корпуса");
+    assert.equal(comic.afterClick.selected, true, "нажатие по оси вне корпуса не снимает выделение");
+    assert.equal(comic.afterClick.selection, 1, "выделен один элемент");
+    assert.equal(comic.afterClick.tails, 1, "хвост на месте");
+    assert.equal(comic.afterDoubleClick.bends, 1, "двойной клик по оси добавляет изгиб");
+    assert.equal(comic.afterDoubleClick.selected, true, "двойной клик по оси сохраняет выделение");
+    assert.ok(comic.afterInsideDrag.moved > 1, "нажатие по оси внутри корпуса двигает бабл");
+    assert.equal(comic.afterInsideDrag.selected, true, "нажатие внутри корпуса не снимает выделение");
+    assert.equal(comic.afterInsideDrag.tails, 1, "хвост на месте после перетаскивания");
 
     assert.deepEqual(pageErrors, []);
     console.log("bubble_tail_browser_smoke: OK");

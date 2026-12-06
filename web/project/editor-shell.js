@@ -2685,43 +2685,44 @@ function drawBasicSymbol(item,kind){const x=Number(item.x)||0,y=Number(item.y)||
     function renderCanvas(){
       const started=DEBUG_RENDER?performance.now():0;
       tailGeometryPass+=1;tailGeometryPassCache.clear();
-      normalizePinnedFrameOrder();
-      updateBubbleMergeGroups();
-      setCanvasSize(); ctx.clearRect(0,0,state.width,state.height);
-      if(generalComicEditor?.isActive()){
-        generalComicEditor.drawUnderlay(ctx,{overlay:comicOverlayExport,phase:"base"});
-        generalComicEditor.drawUnderlay(ctx,{overlay:comicOverlayExport,phase:"images"});
-        state.elements.filter(item=>item.general_comic_scope==="panel").forEach(drawElement);
-        generalComicEditor.drawUnderlay(ctx,{overlay:comicOverlayExport,phase:"borders"});
-        state.elements.filter(item=>item.general_comic_scope!=="panel").forEach(drawElement);
-      }else if(comicEditor?.isActive()){
-        comicEditor.drawUnderlay(ctx,{overlay:comicOverlayExport,phase:"base"});
-        state.elements.filter(item=>item.comic_scope==="panel"&&item.comic_stack==="below_image").forEach(drawElement);
-        comicEditor.drawUnderlay(ctx,{overlay:comicOverlayExport,phase:"images"});
-        state.elements.filter(item=>item.comic_scope==="panel"&&item.comic_stack!=="below_image").forEach(drawElement);
-        comicEditor.drawUnderlay(ctx,{overlay:comicOverlayExport,phase:"borders"});
-        state.elements.filter(item=>item.comic_scope!=="panel").forEach(drawElement);
-      }else{
-        if(state.backgroundVisible)canvasBackgroundPatterns?.draw(ctx,state.canvasBackground,state.width,state.height);
-        state.elements.forEach(drawElement);
-      }
-      if(cleanSceneCanvas.width!==canvas.width)cleanSceneCanvas.width=canvas.width;if(cleanSceneCanvas.height!==canvas.height)cleanSceneCanvas.height=canvas.height;cleanSceneContext.clearRect(0,0,cleanSceneCanvas.width,cleanSceneCanvas.height);cleanSceneContext.drawImage(canvas,0,0);
-      comicEditor?.drawOverlay(ctx);
-      generalComicEditor?.drawOverlay(ctx);
-      drawImageCropOverlay();
-      const items=selectedItems(),selected=state.elements.find(e=>e.id===state.selected),editableItems=items.filter(canvasItemEditable),editableSelected=editableItems.find(item=>item.id===state.selected)||editableItems.at(-1),selectionItem=editableItems.length>1?selectionBounds(editableItems):editableSelected,canvasSelectionEditable=editableItems.length>0;
-      const altOverride=state.drag?.altOverride&&items.length===1&&selected?.id===state.drag.items?.[0]?.item?.id;
-       if(!imageCropEdit&&selectionItem&&!(items.length===1&&selected?.type==="emphasis_lines")&&(canvasSelectionEditable||altOverride)&&(!selectionItem.locked||altOverride)&&(!selected||state.vectorEditId!==selected.id))drawSelection(selectionItem);
-      if(items.length===1&&selected?.type==="emphasis_lines"&&!selected.locked)drawEmphasisCenterHandle(selected);
-      if(items.length===1&&selected&&!selected.locked&&state.vectorEditId===selected.id&&Array.isArray(selected.path_points)){ctx.save();ctx.lineWidth=1/state.zoom;selected.path_points.forEach((point,index)=>{const anchor=localToVisual(selected,point.x,point.y),inside=localToVisual(selected,point.in_x??point.x,point.in_y??point.y),outside=localToVisual(selected,point.out_x??point.x,point.out_y??point.y);ctx.strokeStyle="#7b8794";ctx.beginPath();ctx.moveTo(inside.x,inside.y);ctx.lineTo(anchor.x,anchor.y);ctx.lineTo(outside.x,outside.y);ctx.stroke();for(const control of [inside,outside]){const size=7/state.zoom;ctx.fillStyle="#f3f6fa";ctx.fillRect(control.x-size/2,control.y-size/2,size,size);ctx.strokeStyle="#20252b";ctx.lineWidth=1/state.zoom;ctx.strokeRect(control.x-size/2,control.y-size/2,size,size);}ctx.beginPath();ctx.arc(anchor.x,anchor.y,6/state.zoom,0,Math.PI*2);ctx.fillStyle=index===state.vectorAnchorIndex?"#ffd34d":"#4fa3ff";ctx.fill();ctx.strokeStyle="#102a43";ctx.stroke();});ctx.restore();}
-      if(items.length===1&&selected&&!selected.locked&&selected.type==="bubble"&&Array.isArray(selected.tails)&&selected.tails.length&&!state.vectorEditId){
-        const activeIndex=clampTailIndex(selected),axis=tailAxisPoints(selected,activeIndex);
-        if(axis.length>1){ctx.save();ctx.strokeStyle="#4fa3ff";ctx.lineWidth=1/state.zoom;ctx.beginPath();ctx.moveTo(axis[0].x,axis[0].y);for(let index=1;index<axis.length;index+=1)ctx.lineTo(axis[index].x,axis[index].y);ctx.stroke();ctx.restore();}
-        for(let index=0;index<selected.tails.length;index+=1){const tip=visualTailPoint(selected,index);if(!tip)continue;ctx.save();ctx.beginPath();ctx.arc(tip.x,tip.y,10/state.zoom,0,Math.PI*2);ctx.fillStyle=index===activeIndex?"#ffd34d":"#fff3b0";ctx.fill();ctx.strokeStyle="#332600";ctx.lineWidth=2/state.zoom;ctx.stroke();ctx.restore();}
-        for(const bend of tailBends(selected,activeIndex)){const handle=localToVisual(selected,Math.max(-2,Math.min(3,bend.x)),Math.max(-2,Math.min(3,bend.y)));ctx.save();ctx.beginPath();ctx.arc(handle.x,handle.y,7/state.zoom,0,Math.PI*2);ctx.fillStyle=bend.index===state.tailBendIndex?"#ff7a59":"#4fa3ff";ctx.fill();ctx.strokeStyle="#102a43";ctx.lineWidth=2/state.zoom;ctx.stroke();ctx.restore();}
-      }
-      const elapsed=DEBUG_RENDER?performance.now()-started:0;if(DEBUG_RENDER&&elapsed>16)console.debug(`Speech Bubble render: ${elapsed.toFixed(1)}ms`);
-      tailGeometryPass=0;tailGeometryPassCache.clear();
+      try{
+        normalizePinnedFrameOrder();
+        updateBubbleMergeGroups();
+        setCanvasSize(); ctx.clearRect(0,0,state.width,state.height);
+        if(generalComicEditor?.isActive()){
+          generalComicEditor.drawUnderlay(ctx,{overlay:comicOverlayExport,phase:"base"});
+          generalComicEditor.drawUnderlay(ctx,{overlay:comicOverlayExport,phase:"images"});
+          state.elements.filter(item=>item.general_comic_scope==="panel").forEach(drawElement);
+          generalComicEditor.drawUnderlay(ctx,{overlay:comicOverlayExport,phase:"borders"});
+          state.elements.filter(item=>item.general_comic_scope!=="panel").forEach(drawElement);
+        }else if(comicEditor?.isActive()){
+          comicEditor.drawUnderlay(ctx,{overlay:comicOverlayExport,phase:"base"});
+          state.elements.filter(item=>item.comic_scope==="panel"&&item.comic_stack==="below_image").forEach(drawElement);
+          comicEditor.drawUnderlay(ctx,{overlay:comicOverlayExport,phase:"images"});
+          state.elements.filter(item=>item.comic_scope==="panel"&&item.comic_stack!=="below_image").forEach(drawElement);
+          comicEditor.drawUnderlay(ctx,{overlay:comicOverlayExport,phase:"borders"});
+          state.elements.filter(item=>item.comic_scope!=="panel").forEach(drawElement);
+        }else{
+          if(state.backgroundVisible)canvasBackgroundPatterns?.draw(ctx,state.canvasBackground,state.width,state.height);
+          state.elements.forEach(drawElement);
+        }
+        if(cleanSceneCanvas.width!==canvas.width)cleanSceneCanvas.width=canvas.width;if(cleanSceneCanvas.height!==canvas.height)cleanSceneCanvas.height=canvas.height;cleanSceneContext.clearRect(0,0,cleanSceneCanvas.width,cleanSceneCanvas.height);cleanSceneContext.drawImage(canvas,0,0);
+        comicEditor?.drawOverlay(ctx);
+        generalComicEditor?.drawOverlay(ctx);
+        drawImageCropOverlay();
+        const items=selectedItems(),selected=state.elements.find(e=>e.id===state.selected),editableItems=items.filter(canvasItemEditable),editableSelected=editableItems.find(item=>item.id===state.selected)||editableItems.at(-1),selectionItem=editableItems.length>1?selectionBounds(editableItems):editableSelected,canvasSelectionEditable=editableItems.length>0;
+        const altOverride=state.drag?.altOverride&&items.length===1&&selected?.id===state.drag.items?.[0]?.item?.id;
+         if(!imageCropEdit&&selectionItem&&!(items.length===1&&selected?.type==="emphasis_lines")&&(canvasSelectionEditable||altOverride)&&(!selectionItem.locked||altOverride)&&(!selected||state.vectorEditId!==selected.id))drawSelection(selectionItem);
+        if(items.length===1&&selected?.type==="emphasis_lines"&&!selected.locked)drawEmphasisCenterHandle(selected);
+        if(items.length===1&&selected&&!selected.locked&&state.vectorEditId===selected.id&&Array.isArray(selected.path_points)){ctx.save();ctx.lineWidth=1/state.zoom;selected.path_points.forEach((point,index)=>{const anchor=localToVisual(selected,point.x,point.y),inside=localToVisual(selected,point.in_x??point.x,point.in_y??point.y),outside=localToVisual(selected,point.out_x??point.x,point.out_y??point.y);ctx.strokeStyle="#7b8794";ctx.beginPath();ctx.moveTo(inside.x,inside.y);ctx.lineTo(anchor.x,anchor.y);ctx.lineTo(outside.x,outside.y);ctx.stroke();for(const control of [inside,outside]){const size=7/state.zoom;ctx.fillStyle="#f3f6fa";ctx.fillRect(control.x-size/2,control.y-size/2,size,size);ctx.strokeStyle="#20252b";ctx.lineWidth=1/state.zoom;ctx.strokeRect(control.x-size/2,control.y-size/2,size,size);}ctx.beginPath();ctx.arc(anchor.x,anchor.y,6/state.zoom,0,Math.PI*2);ctx.fillStyle=index===state.vectorAnchorIndex?"#ffd34d":"#4fa3ff";ctx.fill();ctx.strokeStyle="#102a43";ctx.stroke();});ctx.restore();}
+        if(items.length===1&&selected&&!selected.locked&&selected.type==="bubble"&&Array.isArray(selected.tails)&&selected.tails.length&&!state.vectorEditId){
+          const activeIndex=clampTailIndex(selected),axis=tailAxisPoints(selected,activeIndex);
+          if(axis.length>1){ctx.save();ctx.strokeStyle="#4fa3ff";ctx.lineWidth=1/state.zoom;ctx.beginPath();ctx.moveTo(axis[0].x,axis[0].y);for(let index=1;index<axis.length;index+=1)ctx.lineTo(axis[index].x,axis[index].y);ctx.stroke();ctx.restore();}
+          for(let index=0;index<selected.tails.length;index+=1){const tip=visualTailPoint(selected,index);if(!tip)continue;ctx.save();ctx.beginPath();ctx.arc(tip.x,tip.y,10/state.zoom,0,Math.PI*2);ctx.fillStyle=index===activeIndex?"#ffd34d":"#fff3b0";ctx.fill();ctx.strokeStyle="#332600";ctx.lineWidth=2/state.zoom;ctx.stroke();ctx.restore();}
+          for(const bend of tailBends(selected,activeIndex)){const handle=localToVisual(selected,Math.max(-2,Math.min(3,bend.x)),Math.max(-2,Math.min(3,bend.y)));ctx.save();ctx.beginPath();ctx.arc(handle.x,handle.y,7/state.zoom,0,Math.PI*2);ctx.fillStyle=bend.index===state.tailBendIndex?"#ff7a59":"#4fa3ff";ctx.fill();ctx.strokeStyle="#102a43";ctx.lineWidth=2/state.zoom;ctx.stroke();ctx.restore();}
+        }
+        const elapsed=DEBUG_RENDER?performance.now()-started:0;if(DEBUG_RENDER&&elapsed>16)console.debug(`Speech Bubble render: ${elapsed.toFixed(1)}ms`);
+      }finally{tailGeometryPass=0;tailGeometryPassCache.clear();}
     }
     function takePendingRenderOptions(){const options=pendingRenderOptions;pendingRenderOptions={canvas:false,layers:false,preview:false};return options;}
     function performRequestedRender(){const options=takePendingRenderOptions(),revision=renderRevision;if(options.canvas)renderCanvas();if(options.layers)refreshLayers();if(options.preview)scheduleLivePreview(revision);}
@@ -3089,9 +3090,9 @@ function drawBasicSymbol(item,kind){const x=Number(item.x)||0,y=Number(item.y)||
       if(imageCropEdit){event.preventDefault();beginImageCropPointer(p,event);canvas.setPointerCapture(event.pointerId);return;}
       if(activeWorkspace==="single"&&state.selected===BACKGROUND_LAYER_ID&&state.backgroundImage.attached&&!state.backgroundImage.locked&&!findHit(p,true)){pushUndo();state.drag={mode:"background-move",sx:p.x,sy:p.y,x:state.backgroundImage.offsetX,y:state.backgroundImage.offsetY};canvas.setPointerCapture(event.pointerId);event.preventDefault();return;}
       const items=selectedItems(),item=state.elements.find(e=>e.id===state.selected),editableItems=items.filter(canvasItemEditable),editableItem=editableItems.find(layer=>layer.id===state.selected)||editableItems.at(-1),selectionItem=editableItems.length>1?selectionBounds(editableItems):editableItem,canvasSelectionEditable=editableItems.length>0,standardHandles=!(items.length===1&&item?.type==="emphasis_lines"),emphasisCenterHandle=canvasSelectionEditable&&items.length===1?findEmphasisCenterHandle(item,p):null,vectorHandle=canvasSelectionEditable&&items.length===1&&item&&state.vectorEditId===item.id?findVectorHandle(item,p):null,frameMoveHandleHit=canvasSelectionEditable&&items.length===1&&item?.type==="frame"?findFrameMoveHandle(item,p):null,tailHandle=canvasSelectionEditable&&items.length===1&&item&&!state.vectorEditId?findTailHandle(item,p):null,tailBendHandle=canvasSelectionEditable&&items.length===1&&item&&!state.vectorEditId&&!tailHandle?findTailBendHandle(item,p):null,tailAxisHit=canvasSelectionEditable&&items.length===1&&item&&!state.vectorEditId&&!tailHandle&&!tailBendHandle?findTailAxis(item,p):null,rotateHandle=standardHandles&&canvasSelectionEditable&&selectionItem&&state.vectorEditId!==item?.id?findRotationHandle(selectionItem,p):null,handle=standardHandles&&canvasSelectionEditable&&selectionItem&&state.vectorEditId!==item?.id?findHandle(selectionItem,p):null,selectedInteractionHit=emphasisCenterHandle||vectorHandle||frameMoveHandleHit||tailHandle||tailBendHandle||rotateHandle||handle;
+      if(tailAxisHit&&tailAxisHit.outside&&!rotateHandle&&!handle){state.drag=null;event.preventDefault();return;}
       if(!selectedInteractionHit&&generalComicEditor?.isActive()&&generalComicEditor.handlePointerDown(p,event)){canvas.setPointerCapture(event.pointerId);return;}
       if(!selectedInteractionHit&&comicEditor?.handlePointerDown(event,p)){canvas.setPointerCapture(event.pointerId);return;}
-      if(tailAxisHit&&tailAxisHit.outside&&!rotateHandle&&!handle){state.drag=null;event.preventDefault();return;}
        if(event.altKey){const isolated=findHit(p,true);if(isolated){const current=selectedItems(),sources=(current.length>1&&current.some(item=>item.id===isolated.id)?current:[isolated]).filter(canvasItemEditable);if(sources.length){setSelection(sources.map(item=>item.id),isolated.id);state.drag={mode:"alt-duplicate-pending",items:sources,sx:p.x,sy:p.y,clientX:event.clientX,clientY:event.clientY};syncProperties();render();canvas.setPointerCapture(event.pointerId);event.preventDefault();return;}}}
       if(state.vectorAddMode&&item&&state.vectorEditId===item.id){pushUndo();addVectorPointAt(item,p);syncProperties();render();canvas.setPointerCapture(event.pointerId);return;}
       if(emphasisCenterHandle){pushUndo();state.drag={mode:"emphasis-center",item};}
