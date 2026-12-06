@@ -539,6 +539,70 @@ async function autoCurve(page) {
   return { fixed, dragged, bendScreen, afterBendDrag, afterBendRemove };
 }
 
+async function tailPanel(page) {
+  const setup = await page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [
+      { tip: { x: 0.05, y: 1.18 }, bends: [{ x: 0.173, y: 1.099 }], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed", auto_curve: true },
+      { tip: { x: 0.95, y: 1.18 }, bends: [], base_width: 0.4, tip_width: 0.1, taper: 3, fillet: 0.2, style: "pointed" },
+    ];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    syncProperties();
+    renderCanvas();
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    const handle = visualTailPoint(item, 1);
+    return { id: item.id, ratio, handle: { x: rect.left + handle.x * ratio, y: rect.top + handle.y * ratio } };
+  });
+  const read = () => page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    const shapes = tailShapes(item, item.w, item.h);
+    return {
+      tailCount: item.tails.length,
+      activeTail: state.tailIndex,
+      summary: document.getElementById("tailSummary").textContent,
+      paramsHidden: document.getElementById("tailParams").hidden,
+      removeDisabled: document.getElementById("removeTail").disabled,
+      selectValue: document.querySelector("#properties [data-key=\"tail\"]").value,
+      baseWidth: document.querySelector("#properties [data-key=\"tail_base_width\"]").value,
+      autoChecked: document.querySelector("#properties [data-key=\"tail_auto_curve\"]").checked,
+      polygons: shapes.polygons.length,
+      circles: shapes.circles.length,
+      tails: item.tails.map(tail => ({ tip: { ...tail.tip }, base_width: tail.base_width, tip_width: tail.tip_width, style: tail.style, auto_curve: tail.auto_curve === true, bends: tail.bends.length })),
+    };
+  }, setup.id);
+  const first = await read();
+  await page.mouse.click(setup.handle.x, setup.handle.y);
+  const second = await read();
+  await page.fill("#properties [data-key=\"tail_base_width\"]", "0.5");
+  const wide = await read();
+  await page.fill("#properties [data-key=\"tail_tip_width\"]", "0.8");
+  const clamped = await read();
+  await page.selectOption("#properties [data-key=\"tail_style\"]", "dots");
+  const dotted = await read();
+  await page.check("#properties [data-key=\"tail_auto_curve\"]");
+  const auto = await read();
+  await page.click("#addTail");
+  const added = await read();
+  await page.click("#removeTail");
+  const removed = await read();
+  const custom = await page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    item.tails[state.tailIndex].tip = { x: 0.4, y: 1.3 };
+    syncProperties();
+    const select = document.querySelector("#properties [data-key=\"tail\"]");
+    const option = select.querySelector('option[value="custom"]');
+    return { value: select.value, disabled: option ? option.disabled === true : false };
+  }, setup.id);
+  return { first, second, wide, clamped, dotted, auto, added, removed, custom };
+}
+
 (async () => {
   const server = spawn(process.env.PYTHON || "python", ["-u", "tests/serve_browser_test.py"], { cwd: path.resolve(__dirname, "..") });
   server.stderr.on("data", () => {});
@@ -669,6 +733,38 @@ async function autoCurve(page) {
     assert.notDeepEqual(auto.afterBendDrag.bends, auto.dragged.bends, "ручка изгиба сдвинулась");
     assert.equal(auto.afterBendRemove.count, 0, "двойной клик по ручке изгиба удаляет изгиб");
     assert.equal(auto.afterBendRemove.autoCurve, false, "удаление изгиба выключает авто-изгиб");
+
+    const panel = await tailPanel(page);
+    assert.equal(panel.first.tailCount, 2, "у бабла два хвоста");
+    assert.equal(panel.first.summary, "Tail 1 of 2", "подпись активного хвоста");
+    assert.equal(panel.first.paramsHidden, false, "поля хвоста показаны");
+    assert.equal(panel.first.removeDisabled, false, "кнопка удаления доступна");
+    assert.equal(panel.first.selectValue, "bottom-left", "список Tail показывает сторону первого хвоста");
+    assert.equal(panel.first.baseWidth, "0.28", "поле Base Width показывает первый хвост");
+    assert.equal(panel.first.autoChecked, true, "галочка авто-изгиба первого хвоста");
+    assert.equal(panel.second.activeTail, 1, "нажатие по ручке кончика делает хвост активным");
+    assert.equal(panel.second.summary, "Tail 2 of 2", "подпись второго хвоста");
+    assert.equal(panel.second.selectValue, "bottom-right", "список Tail показывает сторону второго хвоста");
+    assert.equal(panel.second.baseWidth, "0.4", "поле Base Width показывает второй хвост");
+    assert.equal(panel.second.autoChecked, false, "у второго хвоста авто-изгиб выключен");
+    assert.equal(panel.wide.tails[1].base_width, 0.5, "поле Base Width пишет в активный хвост");
+    assert.equal(panel.wide.tails[0].base_width, 0.28, "первый хвост не тронут");
+    assert.equal(panel.clamped.tails[1].tip_width, 0.5, "Tip Width зажимается до Base Width");
+    assert.equal(panel.dotted.tails[1].style, "dots", "Style пишет стиль активного хвоста");
+    assert.equal(panel.dotted.circles, 2, "точки рисуются");
+    assert.equal(panel.auto.tails[1].auto_curve, true, "галочка включает авто-изгиб");
+    assert.equal(panel.auto.tails[1].bends, 1, "авто-изгиб вычислен");
+    assert.equal(panel.added.tailCount, 3, "кнопка + Tail добавляет хвост");
+    assert.equal(panel.added.activeTail, 2, "новый хвост активен");
+    assert.equal(panel.added.summary, "Tail 3 of 3", "подпись третьего хвоста");
+    assert.deepEqual(panel.added.tails[2].tip, { x: 0.95, y: -0.18 }, "новый хвост получает свободную сторону");
+    assert.equal(panel.added.tails[2].auto_curve, true, "новый хвост с авто-изгибом");
+    assert.equal(panel.added.tails[2].bends, 1, "у нового хвоста вычислен изгиб");
+    assert.equal(panel.removed.tailCount, 2, "кнопка − Tail удаляет активный хвост");
+    assert.equal(panel.removed.activeTail, 1, "активным остаётся предыдущий хвост");
+    assert.equal(panel.removed.summary, "Tail 2 of 2", "подпись после удаления");
+    assert.equal(panel.custom.value, "custom", "нестандартный кончик показывается как custom");
+    assert.equal(panel.custom.disabled, true, "вариант custom недоступен для выбора");
 
     assert.deepEqual(pageErrors, []);
     console.log("bubble_tail_browser_smoke: OK");

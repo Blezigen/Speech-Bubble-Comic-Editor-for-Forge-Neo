@@ -275,7 +275,17 @@
         </div>
         <div id="bubbleProps" hidden>
           <label>Preset<select id="presetSelect" data-key="preset_id"></select></label>
-          <label>Tail<select data-key="tail"><option value="none">None</option><option value="top-left">Top Left</option><option value="top-right">Top Right</option><option value="bottom-left">Bottom Left</option><option value="bottom-right">Bottom Right</option><option value="left">Left</option><option value="right">Right</option></select></label>
+          <div id="tailProps">
+            <label>Tail<select data-key="tail"><option value="none">None</option><option value="top-left">Top Left</option><option value="top-right">Top Right</option><option value="bottom-left">Bottom Left</option><option value="bottom-right">Bottom Right</option><option value="left">Left</option><option value="right">Right</option><option value="custom" disabled hidden>Custom</option></select></label>
+            <div class="toolbar"><button id="addTail" type="button" title="Add another tail to the bubble">+ Tail</button><button id="removeTail" type="button" title="Remove the active tail">− Tail</button></div>
+            <div id="tailParams" hidden>
+              <div id="tailSummary" class="hint"></div>
+              <div class="field"><label>Base Width<input data-key="tail_base_width" type="number" min="0.02" max="1" step="0.01"></label><label>Tip Width<input data-key="tail_tip_width" type="number" min="0" max="1" step="0.01"></label></div>
+              <div class="field"><label>Taper<input data-key="tail_taper" type="number" min="0.5" max="6" step="0.1"></label><label>Fillet<input data-key="tail_fillet" type="number" min="0" max="0.5" step="0.01"></label></div>
+              <label>Style<select data-key="tail_style"><option value="pointed">Pointed</option><option value="dots">Dots</option></select></label>
+              <label class="compact-check"><input data-key="tail_auto_curve" type="checkbox"><span>Auto Curve</span></label>
+            </div>
+          </div>
           <div class="field"><label>Fill<input data-key="fill" type="color"></label><label>Stroke<input data-key="stroke" type="color"></label></div>
           <div class="compact-swatch-controls" data-swatch-targets="bubble"><span class="control-label">Swatches</span><div class="segmented"><button type="button" data-swatch-target="fill" title="Apply swatches to the bubble fill color">Fill</button><button type="button" data-swatch-target="stroke" title="Apply swatches to the bubble outline color">Outline</button></div></div>
           <div id="bubbleColorSwatches" class="compact-color-swatches" role="group" aria-label="Speech bubble color swatches"></div>
