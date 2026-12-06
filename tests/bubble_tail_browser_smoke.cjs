@@ -229,6 +229,99 @@ async function tailDropdown(page) {
   return { before, created, cleared };
 }
 
+async function bendDrag(page) {
+  const start = await page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [{ tip: { x: 0.05, y: 1.18 }, bends: [{ x: 0.3, y: 0.9 }], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    renderCanvas();
+    const point = visualBendPoint(item, 0, 0);
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return { id: item.id, before: { ...item.tails[0].bends[0] }, ratio, screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
+  });
+  await page.mouse.move(start.screen.x, start.screen.y);
+  await page.mouse.down();
+  await page.mouse.move(start.screen.x + 60 * start.ratio, start.screen.y + 20 * start.ratio, { steps: 6 });
+  await page.mouse.up();
+  const after = await page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    return { bend: { ...item.tails[0].bends[0] }, activeTail: state.tailIndex, activeBend: state.tailBendIndex };
+  }, start.id);
+  return { before: start.before, after };
+}
+
+async function tipInsideBody(page) {
+  const start = await page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [{ tip: { x: 0.05, y: 1.18 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    renderCanvas();
+    const point = visualTailPoint(item, 0);
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return {
+      id: item.id,
+      before: { ...item.tails[0].tip },
+      ratio,
+      screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio },
+      center: { x: rect.left + (item.x + item.w / 2) * ratio, y: rect.top + (item.y + item.h / 2) * ratio },
+    };
+  });
+  await page.mouse.move(start.screen.x, start.screen.y);
+  await page.mouse.down();
+  await page.mouse.move(start.center.x, start.center.y, { steps: 8 });
+  const inside = await page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    const tip = { ...item.tails[0].tip };
+    const w = Math.max(1, Number(item.w) || 1), h = Math.max(1, Number(item.h) || 1);
+    return { tip, polygons: tailShapes(item, item.w, item.h).polygons.length, inBody: bubbleBodyInside(item, w, h)(tip.x * w, tip.y * h) };
+  }, start.id);
+  await page.mouse.move(start.screen.x + 30 * start.ratio, start.screen.y + 40 * start.ratio, { steps: 6 });
+  await page.mouse.up();
+  const outside = await page.evaluate(id => ({ tip: { ...state.elements.find(element => element.id === id).tails[0].tip } }), start.id);
+  return { before: start.before, inside, outside };
+}
+
+async function axisClickKeepsSelection(page) {
+  const start = await page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [{ tip: { x: 0.05, y: 1.18 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    renderCanvas();
+    const axis = tailAxisPoints(item, 0);
+    const point = axis[Math.floor(axis.length * 0.7)];
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return { id: item.id, ratio, screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
+  });
+  await page.mouse.move(start.screen.x, start.screen.y);
+  await page.mouse.down();
+  await page.mouse.up();
+  return page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    return { selected: state.selected === id, selection: state.selection.length, tails: item.tails.length };
+  }, start.id);
+}
+
 (async () => {
   const server = spawn(process.env.PYTHON || "python", ["-u", "tests/serve_browser_test.py"], { cwd: path.resolve(__dirname, "..") });
   server.stderr.on("data", () => {});
@@ -299,6 +392,22 @@ async function tailDropdown(page) {
     assert.equal(dropdown.cleared.polygons, 0, "после очистки многоугольников нет");
     assert.equal(dropdown.cleared.kind, "empty", "после очистки хвост исчез с холста");
     assert.equal(dropdown.cleared.selectValue, "none", "список Tail показывает none после очистки");
+
+    const bend = await bendDrag(page);
+    assert.ok(Math.abs(bend.after.bend.x - bend.before.x) > 0.01, "изгиб сдвинулся по X");
+    assert.ok(Math.abs(bend.after.bend.y - bend.before.y) > 0.01, "изгиб сдвинулся по Y");
+    assert.equal(bend.after.activeTail, 0, "активен первый хвост");
+    assert.equal(bend.after.activeBend, 0, "активен перетаскиваемый изгиб");
+
+    const tipInside = await tipInsideBody(page);
+    assert.equal(tipInside.inside.inBody, false, "кончик не уходит внутрь корпуса");
+    assert.ok(tipInside.inside.polygons > 0, "хвост продолжает рисоваться");
+    assert.ok(Math.abs(tipInside.outside.tip.x - tipInside.before.x) > 0.01, "после выхода наружу кончик снова двигается");
+
+    const axisClick = await axisClickKeepsSelection(page);
+    assert.equal(axisClick.selected, true, "нажатие по оси не снимает выделение");
+    assert.equal(axisClick.selection, 1, "выделен один элемент");
+    assert.equal(axisClick.tails, 1, "хвост на месте");
 
     assert.deepEqual(pageErrors, []);
     console.log("bubble_tail_browser_smoke: OK");
