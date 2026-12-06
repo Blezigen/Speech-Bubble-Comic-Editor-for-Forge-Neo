@@ -213,6 +213,9 @@ async function tailDropdown(page) {
     return {
       tailCount: item.tails.length,
       tip: item.tails[0] ? { ...item.tails[0].tip } : null,
+      bends: item.tails[0] ? item.tails[0].bends.map(bend => ({ ...bend })) : [],
+      autoCurve: item.tails[0] ? item.tails[0].auto_curve === true : false,
+      axis: tailAxisPoints(item, 0).length,
       polygons: shapes.polygons.length,
       selectValue: document.querySelector("#properties [data-key=\"tail\"]").value,
       point,
@@ -457,6 +460,72 @@ async function bendAddRemove(page) {
   return { added, removedByDoubleClick, readded, removedByKey };
 }
 
+async function autoCurve(page) {
+  const fixed = await page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [{ tip: { x: 0.05, y: 1.18 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed", auto_curve: true }];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    refreshAutoTails(item);
+    const first = item.tails[0].bends.map(bend => ({ ...bend }));
+    item.tails[0].tip = { x: 0.95, y: 1.18 };
+    refreshAutoTails(item);
+    const second = item.tails[0].bends.map(bend => ({ ...bend }));
+    item.tails[0].tip = { x: 0.05, y: 1.18 };
+    refreshAutoTails(item);
+    renderCanvas();
+    const point = visualTailPoint(item, 0);
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return { id: item.id, first, second, ratio, screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
+  });
+  await page.mouse.move(fixed.screen.x, fixed.screen.y);
+  await page.mouse.down();
+  await page.mouse.move(fixed.screen.x + 40 * fixed.ratio, fixed.screen.y + 30 * fixed.ratio, { steps: 6 });
+  await page.mouse.up();
+  const dragged = await page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    return { tip: { ...item.tails[0].tip }, bends: item.tails[0].bends.map(bend => ({ ...bend })), autoCurve: item.tails[0].auto_curve === true };
+  }, fixed.id);
+  const bendScreen = await page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    const handle = visualBendPoint(item, 0, 0);
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return handle ? { x: rect.left + handle.x * ratio, y: rect.top + handle.y * ratio } : null;
+  }, fixed.id);
+  if (bendScreen) {
+    await page.mouse.move(bendScreen.x, bendScreen.y);
+    await page.mouse.down();
+    await page.mouse.move(bendScreen.x + 30 * fixed.ratio, bendScreen.y - 20 * fixed.ratio, { steps: 6 });
+    await page.mouse.up();
+  }
+  const afterBendDrag = await page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    return { bends: item.tails[0].bends.map(bend => ({ ...bend })), autoCurve: item.tails[0].auto_curve === true };
+  }, fixed.id);
+  // Re-arm the flag so that the removal path is covered too: removing a bend clears auto_curve.
+  const removal = await page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    item.tails[0].auto_curve = true;
+    const handle = visualBendPoint(item, 0, 0);
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return handle ? { x: rect.left + handle.x * ratio, y: rect.top + handle.y * ratio } : null;
+  }, fixed.id);
+  if (removal) await page.mouse.dblclick(removal.x, removal.y);
+  const afterBendRemove = await page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    return { count: item.tails[0].bends.length, autoCurve: item.tails[0].auto_curve === true };
+  }, fixed.id);
+  return { fixed, dragged, bendScreen, afterBendDrag, afterBendRemove };
+}
+
 (async () => {
   const server = spawn(process.env.PYTHON || "python", ["-u", "tests/serve_browser_test.py"], { cwd: path.resolve(__dirname, "..") });
   server.stderr.on("data", () => {});
@@ -520,8 +589,13 @@ async function bendAddRemove(page) {
     assert.equal(dropdown.before.selectValue, "none", "список Tail показывает none");
     assert.equal(dropdown.created.tailCount, 1, "выбор стороны создаёт хвост");
     assert.deepEqual(dropdown.created.tip, { x: 0.95, y: 1.18 }, "кончик по умолчанию для bottom-right");
-    assert.equal(dropdown.created.polygons, 26, "хвост из списка даёт 26 многоугольников");
-    assert.equal(dropdown.created.kind, "fill", "хвост из списка залит на холсте");
+    assert.equal(dropdown.created.polygons, 50, "хвост из списка с авто-изгибом даёт 50 многоугольников");
+    assert.equal(dropdown.created.axis, 49, "ось хвоста из списка содержит 49 точек");
+    assert.deepEqual(dropdown.created.bends, [{ x: 0.896, y: 0.994 }], "хвост из списка получает авто-изгиб");
+    assert.equal(dropdown.created.autoCurve, true, "новый хвост помечен авто-изгибом");
+    // The blue selection axis is drawn over the selected tail and the probe point sits on it,
+    // so the pixel can be a blend of the axis and the white fill instead of pure fill.
+    assert.ok(["fill", "mixed"].includes(dropdown.created.kind), "хвост из списка залит на холсте");
     assert.equal(dropdown.created.selectValue, "bottom-right", "список Tail показывает выбранную сторону");
     assert.equal(dropdown.cleared.tailCount, 0, "none очищает хвост");
     assert.equal(dropdown.cleared.polygons, 0, "после очистки многоугольников нет");
@@ -573,6 +647,17 @@ async function bendAddRemove(page) {
     assert.equal(bends.readded, 1, "изгиб добавляется повторно");
     assert.equal(bends.removedByKey.count, 0, "Delete удаляет активный изгиб");
     assert.equal(bends.removedByKey.elements, 1, "Delete не удаляет бабл");
+
+    const auto = await autoCurve(page);
+    assert.deepEqual(auto.fixed.first, [{ x: 0.173, y: 1.099 }], "авто-изгиб для нижне-левого кончика");
+    assert.deepEqual(auto.fixed.second, [{ x: 0.896, y: 0.994 }], "авто-изгиб следует за кончиком");
+    assert.equal(auto.dragged.autoCurve, true, "перетаскивание кончика не выключает авто-изгиб");
+    assert.notDeepEqual(auto.dragged.bends, auto.fixed.first, "после перетаскивания кончика изгиб пересчитан");
+    assert.ok(auto.bendScreen, "ручка изгиба на месте");
+    assert.equal(auto.afterBendDrag.autoCurve, false, "перетаскивание ручки изгиба выключает авто-изгиб");
+    assert.notDeepEqual(auto.afterBendDrag.bends, auto.dragged.bends, "ручка изгиба сдвинулась");
+    assert.equal(auto.afterBendRemove.count, 0, "двойной клик по ручке изгиба удаляет изгиб");
+    assert.equal(auto.afterBendRemove.autoCurve, false, "удаление изгиба выключает авто-изгиб");
 
     assert.deepEqual(pageErrors, []);
     console.log("bubble_tail_browser_smoke: OK");
