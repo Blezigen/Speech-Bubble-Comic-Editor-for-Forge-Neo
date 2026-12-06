@@ -208,8 +208,21 @@ async function tailDropdown(page) {
     const wide = quads.filter(quad => Math.hypot(quad[1][0] - quad[2][0], quad[1][1] - quad[2][1]) >= 8);
     const quad = wide.length ? wide[wide.length - 1] : null;
     const point = quad ? { x: Math.round(item.x + (quad[0][0] + quad[2][0]) / 2), y: Math.round(item.y + (quad[0][1] + quad[2][1]) / 2) } : probe;
+    // The probe point sits on the tail axis, and the selection overlay paints that axis on top of
+    // the tail, so sample the fill with the selection off and restore the selection right after.
+    const selection = state.selection.slice();
+    const selected = state.selected;
+    const tailIndex = state.tailIndex;
+    const tailBendIndex = state.tailBendIndex;
+    setSelection([], null);
+    renderCanvas();
     const pixel = point ? context.getImageData(point.x, point.y, 1, 1).data : null;
     const kind = !pixel ? null : pixel[3] < 40 ? "empty" : (pixel[0] < 80 && pixel[1] < 80 && pixel[2] < 80) ? "stroke" : (pixel[0] > 200 && pixel[1] > 200 && pixel[2] > 200) ? "fill" : "mixed";
+    setSelection(selection, selected);
+    state.tailIndex = tailIndex;
+    state.tailBendIndex = tailBendIndex;
+    renderCanvas();
+    syncProperties();
     return {
       tailCount: item.tails.length,
       tip: item.tails[0] ? { ...item.tails[0].tip } : null,
@@ -593,9 +606,7 @@ async function autoCurve(page) {
     assert.equal(dropdown.created.axis, 49, "ось хвоста из списка содержит 49 точек");
     assert.deepEqual(dropdown.created.bends, [{ x: 0.896, y: 0.994 }], "хвост из списка получает авто-изгиб");
     assert.equal(dropdown.created.autoCurve, true, "новый хвост помечен авто-изгибом");
-    // The blue selection axis is drawn over the selected tail and the probe point sits on it,
-    // so the pixel can be a blend of the axis and the white fill instead of pure fill.
-    assert.ok(["fill", "mixed"].includes(dropdown.created.kind), "хвост из списка залит на холсте");
+    assert.equal(dropdown.created.kind, "fill", "хвост из списка залит на холсте");
     assert.equal(dropdown.created.selectValue, "bottom-right", "список Tail показывает выбранную сторону");
     assert.equal(dropdown.cleared.tailCount, 0, "none очищает хвост");
     assert.equal(dropdown.cleared.polygons, 0, "после очистки многоугольников нет");
