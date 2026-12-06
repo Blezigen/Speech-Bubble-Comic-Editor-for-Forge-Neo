@@ -2143,9 +2143,11 @@ if(key==="preset_id")applyPresetToItem(item,input.value);else if(key==="tail"&&i
     const tipY = Math.round(tip.y);
     const quads = tailShapes(child, child.w, child.h).polygons.filter(polygon => polygon.length === 4);
     if (quads.length !== 24) throw new Error(`tail quads: expected 24, got ${quads.length}`);
-    const middle = quads[quads.length >> 1];
-    const axisX = Math.round(child.x + (middle[0][0] + middle[2][0]) / 2);
-    const axisY = Math.round(child.y + (middle[0][1] + middle[2][1]) / 2);
+    // Последний четырёхугольник с дальней кромкой не уже 8 px лежит уже за корпусом:
+    // средний четырёхугольник находится внутри тела и ничего не проверяет.
+    const probe = quads.filter(quad => Math.hypot(quad[1][0] - quad[2][0], quad[1][1] - quad[2][1]) >= 8).pop();
+    const axisX = Math.round(child.x + (probe[0][0] + probe[2][0]) / 2);
+    const axisY = Math.round(child.y + (probe[0][1] + probe[2][1]) / 2);
 ```
 
 4. В той же функции заменить:
@@ -2431,9 +2433,12 @@ def test_tails_and_thought_dots_join_the_union_mask():
     polygons, _circles = renderer._tail_shapes(child, 1)
     quads = [polygon for polygon in polygons if len(polygon) == 4]
     assert len(quads) == 24
-    middle = quads[len(quads) // 2]
-    axis_x = int(round((middle[0][0] + middle[2][0]) / 2))
-    axis_y = int(round((middle[0][1] + middle[2][1]) / 2))
+    # Последний четырёхугольник с дальней кромкой не уже 8 px лежит уже за корпусом:
+    # средний четырёхугольник находится внутри тела и ничего не проверяет.
+    wide = [quad for quad in quads if (quad[1][0] - quad[2][0]) ** 2 + (quad[1][1] - quad[2][1]) ** 2 >= 64]
+    probe = wide[-1]
+    axis_x = int(round((probe[0][0] + probe[2][0]) / 2))
+    axis_y = int(round((probe[0][1] + probe[2][1]) / 2))
     tip_x = int(300 + 0.95 * 380)
     tip_y = int(140 + 1.18 * 245)
     # The tail belongs to the merged figure and is filled with the parent colour.
@@ -2475,9 +2480,10 @@ def test_tails_do_not_take_part_in_the_overlap_test():
     polygons, _circles = renderer._tail_shapes(child, 1)
     quads = [polygon for polygon in polygons if len(polygon) == 4]
     assert len(polygons) == 24 and len(quads) == 24
-    last = quads[-1]
-    tail_x = int(round((last[0][0] + last[2][0]) / 2))
-    tail_y = int(round((last[0][1] + last[2][1]) / 2))
+    wide = [quad for quad in quads if (quad[1][0] - quad[2][0]) ** 2 + (quad[1][1] - quad[2][1]) ** 2 >= 64]
+    probe = wide[-1]
+    tail_x = int(round((probe[0][0] + probe[2][0]) / 2))
+    tail_y = int(round((probe[0][1] + probe[2][1]) / 2))
     # The tail crosses the body of the parent...
     assert overlay.getpixel((tail_x, tail_y))[:3] == (0, 255, 0)
     # ...but the bodies do not intersect, so the child keeps its own outline.
