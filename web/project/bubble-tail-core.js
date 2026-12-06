@@ -47,7 +47,7 @@
     for (const side of SIDE_ORDER) {
       const preset = defaultTipForSide(side);
       const distance = Math.hypot(preset.x - x, preset.y - y);
-      if (distance < bestDistance) {
+      if (distance < bestDistance - 1e-9) {
         best = side;
         bestDistance = distance;
       }
