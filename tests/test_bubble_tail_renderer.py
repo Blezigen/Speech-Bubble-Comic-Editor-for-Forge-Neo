@@ -315,3 +315,12 @@ def test_two_tails_on_one_bubble():
         px = int(round((probe[0][0] + probe[2][0]) / 2))
         py = int(round((probe[0][1] + probe[2][1]) / 2))
         assert _classify(overlay.getpixel((px, py))) == "fill", f"хвост {tail['tip']} не залит"
+
+
+def test_auto_curve_flag_does_not_change_the_mask():
+    entry = next(case for case in CASES if case["name"] == "oval-bent")
+    plain = _element(entry)
+    flagged = _element(entry)
+    flagged["tails"] = [{**entry["tail"], "auto_curve": True}]
+    assert renderer._tail_shapes(plain, 1) == renderer._tail_shapes(flagged, 1)
+    assert _render([plain]).tobytes() == _render([flagged]).tobytes()

@@ -66,7 +66,7 @@ SOFTWARE.
 
 ## Bubble tails
 
-The tail geometry ideas — an axis spline through the bubble centre, a base on the body contour with its own width, a taper towards the tip, a fillet where the tail meets the body, and a chain of thought dots — are derived from [comical-js](https://github.com/BloomBooks/comical-js) (`src/arcTail.ts`, `src/tail.ts`, `src/curveTail.ts`, `src/thoughtTail.ts`, `src/lineTail.ts`, `src/bubbleSpec.ts`). No library code is copied: the geometry is written from scratch for this project and mirrored in Python, paper.js is not used, and no new dependency is bundled.
+The tail geometry ideas — an axis spline through the bubble centre, a base on the body contour with its own width, a taper towards the tip, a fillet where the tail meets the body, and a chain of thought dots — are derived from [comical-js](https://github.com/BloomBooks/comical-js) (`src/arcTail.ts`, `src/tail.ts`, `src/curveTail.ts`, `src/thoughtTail.ts`, `src/lineTail.ts`, `src/bubbleSpec.ts`, `src/bubble.ts`). The editing ideas — a mid-handle with an automatic curve from `src/curveTail.ts` and `Bubble.defaultMid` in `src/bubble.ts`, and the refusal to drag a handle inside the bubble from `src/tail.ts` — come from the same project. No library code is copied: the geometry is written from scratch for this project and mirrored in Python, paper.js is not used, and no new dependency is bundled.
 
 The license for the derived ideas follows.
 
