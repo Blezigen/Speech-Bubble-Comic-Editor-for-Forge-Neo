@@ -75,4 +75,133 @@ assert.deepEqual(core.tailsFromLegacyFields({ tail: "none", extra_tails: ["left"
 assert.deepEqual(core.tailsFromLegacyFields({ tail: "left", tail_tip_x: -0.4, tail_tip_y: 0.3 })[0].tip, { x: -0.4, y: 0.3 });
 assert.deepEqual(core.tailsFromLegacyFields({ tail: "left", tail_tip_x: -0.4 })[0].tip, { x: -0.18, y: 0.5 });
 
+// --- Геометрия ленты (Task 2) ---
+const ovalInside = (w, h) => (x, y) => ((x - w / 2) / (w / 2)) ** 2 + ((y - h / 2) / (h / 2)) ** 2 <= 1;
+const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const lineDistance = (point, a, b) => Math.abs((b[0] - a[0]) * (a[1] - point[1]) - (a[0] - point[0]) * (b[1] - a[1])) / distance(a, b);
+const near = (a, b, tolerance = 1e-6) => Math.abs(a[0] - b[0]) <= tolerance && Math.abs(a[1] - b[1]) <= tolerance;
+const EMPTY = { polygons: [], circles: [], axis: [], exit: null };
+
+// 5. Прямой хвост с taper: 1 и fillet: 0 — треугольник с базой на контуре корпуса.
+{
+  const w = 380, h = 245, inside = ovalInside(w, h);
+  const result = core.buildTail({ tip: { x: 0.05, y: 1.18 }, bends: [], base_width: 0.28, tip_width: 0, taper: 1, fillet: 0 }, w, h, inside);
+  assert.equal(result.axis.length, 25);
+  assert.equal(result.polygons.length, 24);
+  assert.equal(result.circles.length, 0);
+  assert.ok(result.exit, "у хвоста есть точка выхода");
+  const tip = [0.05 * w, 1.18 * h];
+  const direction = [tip[0] - w / 2, tip[1] - h / 2];
+  const length = Math.hypot(direction[0], direction[1]);
+  const normal = [-direction[1] / length, direction[0] / length];
+  const exitT = 1 / Math.hypot(direction[0] / (w / 2), direction[1] / (h / 2));
+  const expectedExit = [w / 2 + direction[0] * exitT, h / 2 + direction[1] * exitT];
+  assert.ok(near(result.exit, expectedExit), "точка выхода — пересечение оси с контуром корпуса");
+  const half = 0.28 * Math.min(w, h) / 2;
+  const leftBase = [result.exit[0] + normal[0] * half, result.exit[1] + normal[1] * half];
+  const rightBase = [result.exit[0] - normal[0] * half, result.exit[1] - normal[1] * half];
+  const start = result.axis.findIndex(point => inside(point[0], point[1]));
+  result.polygons.forEach((quad, index) => {
+    assert.equal(quad.length, 4);
+    const axisPoint = result.axis[start + index];
+    if (inside(axisPoint[0], axisPoint[1])) return;
+    assert.ok(lineDistance(quad[0], leftBase, tip) < 1e-6, `левая кромка на стороне треугольника (${index})`);
+    assert.ok(lineDistance(quad[3], rightBase, tip) < 1e-6, `правая кромка на стороне треугольника (${index})`);
+  });
+  assert.ok(near(result.polygons[23][1], tip), "левый край сходится в кончик");
+  assert.ok(near(result.polygons[23][2], tip), "правый край сходится в кончик");
+}
+
+// 6. Хвост по умолчанию: 24 четырёхугольника и две заплатки скругления, ширина убывает, лента симметрична.
+{
+  const w = 380, h = 245, inside = ovalInside(w, h);
+  const result = core.buildTail({ tip: { x: 0.05, y: 1.18 } }, w, h, inside);
+  assert.equal(result.axis.length, 25);
+  assert.equal(result.polygons.length, 26);
+  assert.equal(result.polygons[24].length, 23);
+  assert.equal(result.polygons[25].length, 23);
+  assert.equal(result.circles.length, 0);
+  const tip = [0.05 * w, 1.18 * h];
+  const centre = [w / 2, h / 2];
+  let previousWidth = Infinity;
+  result.polygons.slice(0, 24).forEach((quad, index) => {
+    const width = distance(quad[0], quad[3]);
+    assert.ok(width <= previousWidth + 1e-9, `ширина не растёт (${index})`);
+    previousWidth = width;
+    const middle = [(quad[0][0] + quad[3][0]) / 2, (quad[0][1] + quad[3][1]) / 2];
+    assert.ok(lineDistance(middle, centre, tip) < 1e-6, `ось проходит через середину ленты (${index})`);
+  });
+}
+
+// 7. Изогнутый хвост: ось из 73 точек, 74 многоугольника, кромки не заламываются.
+{
+  const w = 380, h = 245, inside = ovalInside(w, h);
+  const result = core.buildTail({ tip: { x: 0.98, y: 1.2 }, bends: [{ x: 0.35, y: 1.12 }, { x: 0.7, y: 1.32 }] }, w, h, inside);
+  assert.equal(result.axis.length, 73);
+  assert.equal(result.polygons.length, 74);
+  assert.deepEqual([result.polygons[72].length, result.polygons[73].length].sort((a, b) => a - b), [23, 24]);
+  const quads = result.polygons.slice(0, 72);
+  const start = result.axis.findIndex(point => inside(point[0], point[1]));
+  let minimumProjection = Infinity;
+  quads.forEach((quad, index) => {
+    const from = result.axis[start + index], to = result.axis[start + index + 1];
+    const step = distance(from, to) || 1;
+    for (const [edgeFrom, edgeTo] of [[quad[0], quad[1]], [quad[3], quad[2]]]) {
+      const projection = ((edgeTo[0] - edgeFrom[0]) * (to[0] - from[0]) + (edgeTo[1] - edgeFrom[1]) * (to[1] - from[1])) / step;
+      minimumProjection = Math.min(minimumProjection, projection);
+    }
+  });
+  assert.ok(minimumProjection > 0.4, `шаги кромок идут вдоль оси (${minimumProjection})`);
+}
+
+// 8. Скругление стыка: точка касания не дальше 60 % оставшейся длины края и 2.5 ширины базы.
+{
+  const w = 380, h = 245, inside = ovalInside(w, h);
+  const result = core.buildTail({ tip: { x: 0.05, y: 1.18 }, fillet: 0.3 }, w, h, inside);
+  const quads = result.polygons.slice(0, result.polygons.length - 2);
+  const patches = result.polygons.slice(result.polygons.length - 2);
+  assert.equal(patches.length, 2, "скругление построено на обеих кромках");
+  const edges = [
+    [...quads.map(quad => quad[0]), quads[quads.length - 1][1]],
+    [...quads.map(quad => quad[3]), quads[quads.length - 1][2]],
+  ];
+  const polylineLength = points => points.reduce((sum, point, position, list) => (position ? sum + distance(list[position - 1], point) : 0), 0);
+  patches.forEach((patch, index) => {
+    const junction = patch[0];
+    const touch = patch[20];
+    const walk = patch.slice(21).reverse();
+    assert.ok(walk.length > 0, `заплатка содержит точки кромки (${index})`);
+    const used = polylineLength([junction, ...walk, touch]);
+    const edge = edges.map(points => ({ points, index: points.findIndex(point => distance(point, walk[0]) < 1e-9) })).find(entry => entry.index >= 0);
+    assert.ok(edge, `точка заплатки лежит на кромке (${index})`);
+    const remaining = distance(junction, edge.points[edge.index]) + polylineLength(edge.points.slice(edge.index));
+    assert.ok(used <= 0.6 * remaining + 1e-6, `касательная точка не дальше 60 % края (${index})`);
+    assert.ok(used <= 2.5 * 0.28 * Math.min(w, h) + 1e-6, `касательная точка не дальше 2.5 ширины базы (${index})`);
+  });
+}
+
+// 9. Кружки мысли.
+{
+  const w = 385, h = 270;
+  const result = core.buildTail({ tip: { x: 0.05, y: 1.18 }, style: "dots" }, w, h, ovalInside(w, h));
+  assert.deepEqual(result.polygons, []);
+  assert.equal(result.circles.length, 2);
+  assert.ok(Math.abs(result.circles[0][2] - 0.072 * 270) < 1e-9);
+  assert.ok(Math.abs(result.circles[1][2] - 0.038 * 270) < 1e-9);
+  assert.ok(result.circles[0][2] > result.circles[1][2], "первый кружок больше второго");
+}
+
+// 10. Вырожденные случаи не дают исключений.
+{
+  const w = 380, h = 245, inside = ovalInside(w, h);
+  assert.deepEqual(core.buildTail({ tip: { x: 0.5, y: 0.5 } }, w, h, inside), EMPTY);
+  assert.deepEqual(core.buildTail({ tip: { x: 0.05, y: 1.18 } }, w, h, () => false), EMPTY);
+  assert.deepEqual(core.buildTail(null, w, h, inside), EMPTY);
+  assert.deepEqual(core.buildTail({ tip: { x: 0.05, y: 1.18 } }, 0, 0, inside), EMPTY);
+  assert.deepEqual(core.buildTail({ tip: { x: 0.05, y: 1.18 } }, w, h, null), EMPTY);
+  assert.deepEqual(core.buildTail({ tip: { x: 0.05, y: 1.18 } }, w, h, () => { throw new Error("boom"); }), EMPTY);
+  assert.equal(core.buildTail({ tip: { x: 0.05, y: 1.18 }, bends: "junk" }, w, h, inside).polygons.length, 26);
+  assert.equal(core.buildTail({ tip: { x: 0.05, y: 1.18 }, fillet: 0 }, w, h, inside).polygons.length, 24);
+}
+
 console.log("bubble_tail_core_test: OK");
