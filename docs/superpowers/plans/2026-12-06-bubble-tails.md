@@ -104,7 +104,7 @@ assert.deepEqual(core.defaultTipForSide("right"), { x: 1.18, y: 0.5 });
 assert.deepEqual(core.defaultTipForSide("nonsense"), { x: 0.05, y: 1.18 });
 assert.equal(core.presetSideForTip({ x: 0.04, y: 1.2 }), "bottom-left");
 assert.equal(core.presetSideForTip({ x: -0.2, y: 0.45 }), "left");
-assert.equal(core.presetSideForTip({ x: 0.5, y: 0.5 }), "top-left");
+assert.equal(core.presetSideForTip({ x: 0.5, y: 0.5 }), "left");
 assert.equal(core.presetSideForTip({ x: "x", y: 1 }), "none");
 
 // 4. Перевод старых полей.
