@@ -421,7 +421,7 @@ async function bendAddRemove(page) {
     item.x = 200; item.y = 150; item.w = 380; item.h = 245;
     item.comic_scope = "free"; item.general_comic_scope = "page";
     item.merge_overlap = false;
-    item.tails = [{ tip: { x: 0.05, y: 1.18 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }];
+    item.tails = [{ tip: { x: 0.05, y: 1.18 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed", auto_curve: true }];
     state.elements.push(item);
     setSelection([item.id], item.id);
     state.backgroundVisible = false;
@@ -440,7 +440,7 @@ async function bendAddRemove(page) {
     const ratio = rect.width / state.width;
     return {
       count: item.tails[0].bends.length,
-      autoCurve: item.tails[0].auto_curve === true,
+      autoCurve: item.tails[0].auto_curve,
       activeBend: state.tailBendIndex,
       handle: handle ? { x: rect.left + handle.x * ratio, y: rect.top + handle.y * ratio } : null,
     };
