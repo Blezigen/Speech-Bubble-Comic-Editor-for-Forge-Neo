@@ -204,4 +204,80 @@ const EMPTY = { polygons: [], circles: [], axis: [], exit: null };
   assert.equal(core.buildTail({ tip: { x: 0.05, y: 1.18 }, fillet: 0 }, w, h, inside).polygons.length, 24);
 }
 
+// --- Эталон геометрии (Task 3) ---
+const fs = require("node:fs");
+const path = require("node:path");
+const GEOMETRY_PATH = path.join(__dirname, "bubble_tail_geometry.json");
+const writeReference = process.argv.includes("--write");
+const geometryCases = JSON.parse(fs.readFileSync(GEOMETRY_PATH, "utf8"));
+
+const samplePathPoints = (points, w, h, steps = 16) => {
+  const out = [];
+  points.forEach((current, index) => {
+    const next = points[(index + 1) % points.length];
+    const p0 = [current.x, current.y], p1 = [current.out_x ?? current.x, current.out_y ?? current.y];
+    const p3 = [next.x, next.y], p2 = [next.in_x ?? next.x, next.in_y ?? next.y];
+    for (let step = 0; step < steps; step += 1) {
+      const t = step / steps, u = 1 - t;
+      out.push([
+        (u ** 3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t ** 3 * p3[0]) * w,
+        (u ** 3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t ** 3 * p3[1]) * h,
+      ]);
+    }
+  });
+  return out;
+};
+
+const pointInPolygon = (polygon, x, y) => {
+  let inside = false;
+  for (let index = 0, previous = polygon.length - 1; index < polygon.length; previous = index++) {
+    const current = polygon[index], other = polygon[previous];
+    if ((current[1] > y) !== (other[1] > y) && x < ((other[0] - current[0]) * (y - current[1])) / (other[1] - current[1]) + current[0]) inside = !inside;
+  }
+  return inside;
+};
+
+const insideForCase = entry => {
+  if (entry.body === "path_points") {
+    const polygon = samplePathPoints(entry.path_points, entry.w, entry.h);
+    return (x, y) => pointInPolygon(polygon, x, y);
+  }
+  return (x, y) => ((x - entry.w / 2) / (entry.w / 2)) ** 2 + ((y - entry.h / 2) / (entry.h / 2)) ** 2 <= 1;
+};
+
+const closeTo = (value, target) => Math.abs(value - target) <= 1e-6;
+
+if (writeReference) {
+  geometryCases.forEach(entry => {
+    entry.expected = core.buildTail(entry.tail, entry.w, entry.h, insideForCase(entry));
+  });
+  fs.writeFileSync(GEOMETRY_PATH, JSON.stringify(geometryCases, null, 2) + "\n", "utf8");
+  console.log("bubble_tail_geometry.json: обновлён");
+} else {
+  geometryCases.forEach(entry => {
+    const expected = entry.expected;
+    assert.ok(expected, `${entry.name}: эталон не снят — запустите node tests/bubble_tail_core_test.cjs --write`);
+    const result = core.buildTail(entry.tail, entry.w, entry.h, insideForCase(entry));
+    assert.equal(result.polygons.length, expected.polygons.length, `${entry.name}: число многоугольников`);
+    result.polygons.forEach((polygon, index) => {
+      const reference = expected.polygons[index];
+      assert.equal(polygon.length, reference.length, `${entry.name}: вершины многоугольника ${index}`);
+      polygon.forEach((point, vertex) => {
+        assert.ok(closeTo(point[0], reference[vertex][0]) && closeTo(point[1], reference[vertex][1]), `${entry.name}: вершина ${index}/${vertex}`);
+      });
+    });
+    assert.equal(result.circles.length, expected.circles.length, `${entry.name}: число кружков`);
+    result.circles.forEach((circle, index) => {
+      const reference = expected.circles[index];
+      for (let part = 0; part < 3; part += 1) assert.ok(closeTo(circle[part], reference[part]), `${entry.name}: кружок ${index}`);
+    });
+    assert.equal(result.axis.length, expected.axis.length, `${entry.name}: длина оси`);
+    result.axis.forEach((point, index) => {
+      assert.ok(closeTo(point[0], expected.axis[index][0]) && closeTo(point[1], expected.axis[index][1]), `${entry.name}: ось ${index}`);
+    });
+    assert.ok(result.exit && expected.exit, `${entry.name}: точка выхода`);
+    assert.ok(closeTo(result.exit[0], expected.exit[0]) && closeTo(result.exit[1], expected.exit[1]), `${entry.name}: точка выхода`);
+  });
+}
+
 console.log("bubble_tail_core_test: OK");

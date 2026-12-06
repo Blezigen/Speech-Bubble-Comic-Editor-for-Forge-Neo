@@ -881,6 +881,98 @@ def _draw_bubble_body(draw, element, scale, x, y, w, h):
         draw.ellipse(box, fill=255)
 
 
+def _resolved_bubble_path_points(element):
+    path_points = element.get("path_points")
+    if str(element.get("preset_id") or "") == "base-thought" and element.get("user_modified_path") is not True:
+        return _fixed_thought_cloud_path_points()
+    if (not isinstance(path_points, list) or len(path_points) < 3) and str(element.get("shape") or "") in ("cloud", "double_cloud"):
+        return _cloud_path_points(str(element.get("shape")) == "double_cloud")
+    if isinstance(path_points, list) and len(path_points) >= 3:
+        return path_points
+    return None
+
+
+def _bubble_body_polygon(element, w, h):
+    path_points = _resolved_bubble_path_points(element)
+    if not path_points:
+        return None
+    sampled = []
+    for index, current in enumerate(path_points):
+        following = path_points[(index + 1) % len(path_points)]
+        p0 = (float(current.get("x", 0)), float(current.get("y", 0)))
+        p1 = (float(current.get("out_x", p0[0])), float(current.get("out_y", p0[1])))
+        p3 = (float(following.get("x", 0)), float(following.get("y", 0)))
+        p2 = (float(following.get("in_x", p3[0])), float(following.get("in_y", p3[1])))
+        for step in range(16):
+            t = step / 16.0
+            inverse = 1.0 - t
+            px = inverse**3 * p0[0] + 3 * inverse**2 * t * p1[0] + 3 * inverse * t**2 * p2[0] + t**3 * p3[0]
+            py = inverse**3 * p0[1] + 3 * inverse**2 * t * p1[1] + 3 * inverse * t**2 * p2[1] + t**3 * p3[1]
+            sampled.append((px * w, py * h))
+    return sampled
+
+
+def _point_in_polygon(polygon, x, y):
+    inside = False
+    previous = len(polygon) - 1
+    for index in range(len(polygon)):
+        xi, yi = polygon[index]
+        xj, yj = polygon[previous]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+            inside = not inside
+        previous = index
+    return inside
+
+
+def _rounded_rect_contains(x, y, w, h, radius):
+    r = max(0.0, min(radius, w / 2, h / 2))
+    if x < 0 or y < 0 or x > w or y > h:
+        return False
+    cx = max(r, min(w - r, x))
+    cy = max(r, min(h - r, y))
+    return math.hypot(x - cx, y - cy) <= r
+
+
+def _ellipse_contains(x, y, cx, cy, rx, ry):
+    if rx <= 0 or ry <= 0:
+        return False
+    dx = (x - cx) / rx
+    dy = (y - cy) / ry
+    return dx * dx + dy * dy <= 1.0
+
+
+def _bubble_body_contains(element, x, y, w, h):
+    polygon = _bubble_body_polygon(element, w, h)
+    if polygon:
+        return _point_in_polygon(polygon, x, y)
+    shape = str(element.get("shape") or "oval")
+    if shape == "rounded_rect":
+        return _rounded_rect_contains(x, y, w, h, min(w, h) * 0.18)
+    if shape == "cloud":
+        if _rounded_rect_contains(x, y, w, h, min(w, h) * 0.35):
+            return True
+        for cx, cy, rx, ry in (
+            (w * 0.18, h * 0.45, w * 0.24, h * 0.30),
+            (w * 0.40, h * 0.28, w * 0.27, h * 0.36),
+            (w * 0.66, h * 0.32, w * 0.30, h * 0.38),
+            (w * 0.84, h * 0.52, w * 0.22, h * 0.28),
+        ):
+            if _ellipse_contains(x, y, cx, cy, rx, ry):
+                return True
+        return False
+    if shape == "spike":
+        points = []
+        count = 24
+        for index in range(count * 2):
+            angle = -math.pi / 2 + index * math.pi / count
+            outer = index % 2 == 0
+            rx = w * (0.56 if outer else 0.46)
+            ry = h * (0.56 if outer else 0.46)
+            points.append((w / 2 + math.cos(angle) * rx, h / 2 + math.sin(angle) * ry))
+        return _point_in_polygon(points, x, y)
+    return _ellipse_contains(x, y, w / 2, h / 2, w / 2, h / 2)
+
+
 def _bubble_shape_masks(layer_size, element, scale):
     x = float(element.get("x", 0)) * scale
     y = float(element.get("y", 0)) * scale
