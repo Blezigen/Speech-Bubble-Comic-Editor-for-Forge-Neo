@@ -592,6 +592,12 @@ async function tailPanel(page) {
   const added = await read();
   await page.click("#removeTail");
   const removed = await read();
+  await page.focus("#properties [data-key=\"tail_base_width\"]");
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("0.28");
+  const typed = await read();
+  await page.keyboard.press("Tab");
+  const committed = await read();
   const custom = await page.evaluate(id => {
     const item = state.elements.find(element => element.id === id);
     item.tails[state.tailIndex].tip = { x: 0.4, y: 1.3 };
@@ -600,7 +606,7 @@ async function tailPanel(page) {
     const option = select.querySelector('option[value="custom"]');
     return { value: select.value, disabled: option ? option.disabled === true : false };
   }, setup.id);
-  return { first, second, wide, clamped, dotted, auto, added, removed, custom };
+  return { first, second, wide, clamped, dotted, auto, added, removed, typed, committed, custom };
 }
 
 (async () => {
@@ -763,6 +769,9 @@ async function tailPanel(page) {
     assert.equal(panel.removed.tailCount, 2, "кнопка − Tail удаляет активный хвост");
     assert.equal(panel.removed.activeTail, 1, "активным остаётся предыдущий хвост");
     assert.equal(panel.removed.summary, "Tail 2 of 2", "подпись после удаления");
+    assert.equal(panel.typed.tails[1].tip_width, 0.5, "набор Base Width не трогает Tip Width до фиксации");
+    assert.equal(panel.committed.tails[1].base_width, 0.28, "Base Width зафиксирован");
+    assert.equal(panel.committed.tails[1].tip_width, 0.28, "после фиксации Tip Width зажат до Base Width");
     assert.equal(panel.custom.value, "custom", "нестандартный кончик показывается как custom");
     assert.equal(panel.custom.disabled, true, "вариант custom недоступен для выбора");
 

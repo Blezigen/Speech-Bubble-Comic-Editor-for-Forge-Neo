@@ -2811,7 +2811,8 @@ function drawBasicSymbol(item,kind){const x=Number(item.x)||0,y=Number(item.y)||
       const field=key.slice(5),value=numericPropertyValue(key,input.value,tailParamValue(item,key),normalizeNumber);
       if(value===null)return false;
       const baseWidth=field==="base_width"?value:tailParamValue(item,"tail_base_width");
-      if(field==="base_width")tail.tip_width=Math.min(tailParamValue(item,"tail_tip_width"),value);
+      // Clamp the tip to the base only on commit: intermediate keystrokes ("0" on the way to "0.28") must not erase it.
+      if(field==="base_width"&&normalizeNumber===true)tail.tip_width=Math.min(tailParamValue(item,"tail_tip_width"),value);
       tail[field]=field==="tip_width"?Math.min(value,baseWidth):value;
       return true;
     }
