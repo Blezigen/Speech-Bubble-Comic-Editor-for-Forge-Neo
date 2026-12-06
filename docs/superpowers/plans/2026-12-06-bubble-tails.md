@@ -727,7 +727,7 @@ git commit -m "Add bubble tail ribbon geometry to the core" -- web/project/bubbl
 - Create: `speech_bubble_forge/bubble_tail.py`
 - Create: `tests/bubble_tail_geometry.json`
 - Create: `tests/test_bubble_tail_renderer.py`
-- Modify: `speech_bubble_forge/renderer.py` — добавить предикаты корпуса после `_draw_bubble_body`; сама `_draw_bubble_body` не меняется
+- Modify: `speech_bubble_forge/renderer.py` — добавить предикаты корпуса после `_draw_bubble_body`; в `_draw_bubble_body` заменить только цикл сэмплирования пути вызовом `_sample_path_points` — остальное тело функции не меняется
 - Modify: `tests/bubble_tail_core_test.cjs` — добавить сверку с эталоном и режим `--write`
 
 **Interfaces:**
@@ -1068,6 +1068,26 @@ def test_numeric_rule_matches_javascript():
         "axis": [],
         "exit": None,
     }
+
+
+def test_huge_integers_do_not_raise():
+    huge = json.loads('{"x": 1' + "0" * 400 + "}")
+    assert isinstance(huge["x"], int)
+    assert bubble_tail._to_number(huge["x"], None) is None
+    assert bubble_tail.normalize_tail({"tip": {"x": huge["x"], "y": 1}}, 100, 100) is None
+    assert bubble_tail.normalize_tail({"tip": {"x": "1e999", "y": 1}}, 100, 100) is None
+    assert bubble_tail.build_tail({"tip": {"x": huge["x"], "y": 1}}, 100, 100, lambda x, y: True) == {
+        "polygons": [],
+        "circles": [],
+        "axis": [],
+        "exit": None,
+    }
+    assert bubble_tail.build_tail({"tip": {"x": 0.5, "y": 1.18}}, 10**400, 100, lambda x, y: True) == {
+        "polygons": [],
+        "circles": [],
+        "axis": [],
+        "exit": None,
+    }
 ```
 
 - [ ] **Step 2: Запустить тесты и убедиться, что они падают**
@@ -1113,7 +1133,10 @@ def _to_number(value, fallback):
     if isinstance(value, bool):
         return fallback
     if isinstance(value, (int, float)):
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError:
+            return fallback
         return number if math.isfinite(number) else fallback
     if isinstance(value, str):
         text = value.strip()
@@ -1476,6 +1499,23 @@ def build_tail(tail, w, h, inside):
 В `speech_bubble_forge/renderer.py` вставить сразу после функции `_draw_bubble_body`:
 
 ```python
+def _sample_path_points(path_points):
+    sampled = []
+    for index, current in enumerate(path_points):
+        following = path_points[(index + 1) % len(path_points)]
+        p0 = (float(current.get("x", 0)), float(current.get("y", 0)))
+        p1 = (float(current.get("out_x", p0[0])), float(current.get("out_y", p0[1])))
+        p3 = (float(following.get("x", 0)), float(following.get("y", 0)))
+        p2 = (float(following.get("in_x", p3[0])), float(following.get("in_y", p3[1])))
+        for step in range(16):
+            t = step / 16.0
+            inverse = 1.0 - t
+            px = inverse**3 * p0[0] + 3 * inverse**2 * t * p1[0] + 3 * inverse * t**2 * p2[0] + t**3 * p3[0]
+            py = inverse**3 * p0[1] + 3 * inverse**2 * t * p1[1] + 3 * inverse * t**2 * p2[1] + t**3 * p3[1]
+            sampled.append((px, py))
+    return sampled
+
+
 def _resolved_bubble_path_points(element):
     path_points = element.get("path_points")
     if str(element.get("preset_id") or "") == "base-thought" and element.get("user_modified_path") is not True:
@@ -1491,20 +1531,7 @@ def _bubble_body_polygon(element, w, h):
     path_points = _resolved_bubble_path_points(element)
     if not path_points:
         return None
-    sampled = []
-    for index, current in enumerate(path_points):
-        following = path_points[(index + 1) % len(path_points)]
-        p0 = (float(current.get("x", 0)), float(current.get("y", 0)))
-        p1 = (float(current.get("out_x", p0[0])), float(current.get("out_y", p0[1])))
-        p3 = (float(following.get("x", 0)), float(following.get("y", 0)))
-        p2 = (float(following.get("in_x", p3[0])), float(following.get("in_y", p3[1])))
-        for step in range(16):
-            t = step / 16.0
-            inverse = 1.0 - t
-            px = inverse**3 * p0[0] + 3 * inverse**2 * t * p1[0] + 3 * inverse * t**2 * p2[0] + t**3 * p3[0]
-            py = inverse**3 * p0[1] + 3 * inverse**2 * t * p1[1] + 3 * inverse * t**2 * p2[1] + t**3 * p3[1]
-            sampled.append((px * w, py * h))
-    return sampled
+    return [(px * w, py * h) for px, py in _sample_path_points(path_points)]
 
 
 def _point_in_polygon(polygon, x, y):
@@ -1566,6 +1593,20 @@ def _bubble_body_contains(element, x, y, w, h):
             points.append((w / 2 + math.cos(angle) * rx, h / 2 + math.sin(angle) * ry))
         return _point_in_polygon(points, x, y)
     return _ellipse_contains(x, y, w / 2, h / 2, w / 2, h / 2)
+```
+
+В `speech_bubble_forge/renderer.py` в `_draw_bubble_body` заменить цикл сэмплирования пути вызовом `_sample_path_points`: отражения и смещение остаются на месте, порядок арифметики не меняется.
+
+```python
+    if isinstance(path_points, list) and len(path_points) >= 3:
+        sampled = []
+        for px, py in _sample_path_points(path_points):
+            if element.get("flip_x"):
+                px = 1.0 - px
+            if element.get("flip_y"):
+                py = 1.0 - py
+            sampled.append((x + px * w, y + py * h))
+        draw.polygon(sampled, fill=255)
 ```
 
 - [ ] **Step 4: Снять эталон и прогнать тесты**
