@@ -2231,6 +2231,14 @@ git diff --cached --name-status
 git commit -m "Render bubble tails from the ribbon core in the canvas editor" -- web/project-editor.html web/project/editor-shell.js tests/bubble_tail_browser_smoke.cjs tests/bubble_merge_browser_smoke.cjs
 ```
 
+**Поправка после финального обзора (решение человека).**
+
+- `tailShapes(item, w, h)` строит многоугольник корпуса один раз на вызов и передаёт в `buildTail` замыкание по нему; `bubbleBodyContains` сохраняет подпись и поведение для остальных вызовов. Геометрия не меняется: тот же сэмплированный многоугольник, тот же порядок обхода, те же пиксели.
+- Один результат `tailShapes` на фигуру за кадр: `drawShape` передаёт уже посчитанный `tailShapeSet` в `fillBubbleShape`, а `bubbleUnionMask` — результат, посчитанный для участника; `fillBubbleShape` получает фигуры параметром.
+- Если `BubbleTailCore` недоступен, `normalizeLoadedElement`, `applyDialoguePresetDefaults` и `applyPresetToItem` не мигрируют и не удаляют старые поля хвоста (`tail`, `extra_tails`, `tail_style`, `tail_tip_x`, `tail_tip_y`, `tail_side`). При доступном ядре поведение прежнее: у бабла остаётся только `tails`.
+- Тесты: по одному случаю с двумя хвостами в `tests/bubble_tail_browser_smoke.cjs` и `tests/test_bubble_tail_renderer.py`; сквозной смоук выпадающего списка стороны (`data-key="tail"`) — создание хвоста и очистка через `none`; в `tests/test_bubble_tail_renderer.py` убирается пустая строка в конце файла.
+- Проверка после правки: `node tests/bubble_tail_browser_smoke.cjs` (28 проб), `python -m pytest tests/test_bubble_tail_renderer.py tests/test_bubble_merge_renderer.py -q`, полный гейт и повторная съёмка четырёх скриншотов из Task 6 — все четыре PNG должны совпасть с описанием в Task 6.
+
 ### Task 5: Интеграция в Pillow — `_tail_shapes`, маска и паритет отрисовки
 
 **Files:**
