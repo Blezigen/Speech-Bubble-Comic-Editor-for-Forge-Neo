@@ -124,6 +124,111 @@ async function legacyMigration(page) {
   });
 }
 
+
+async function twoTails(page) {
+  const entry = CASES.find(candidate => candidate.name === "oval-default");
+  return page.evaluate(entry => {
+    state.width = 1024;
+    state.height = 1024;
+    state.elements.length = 0;
+    const second = { tip: { x: 0.95, y: 1.18 }, bends: [], style: "pointed" };
+    const item = {
+      id: id(),
+      type: "bubble",
+      preset_id: entry.preset_id,
+      shape: "oval",
+      x: entry.x,
+      y: entry.y,
+      w: entry.w,
+      h: entry.h,
+      rotation: 0,
+      opacity: 1,
+      fill: "#ffffff",
+      stroke: "#111111",
+      stroke_width: entry.stroke_width,
+      stroke_style: "solid",
+      decoration_style: "none",
+      shadow_enabled: false,
+      merge_overlap: false,
+      comic_scope: "free",
+      general_comic_scope: "page",
+      visible: true,
+      tails: [entry.tail, second],
+    };
+    state.elements.push(item);
+    setSelection([]);
+    state.backgroundVisible = false;
+    renderCanvas();
+    const context = canvas.getContext("2d");
+    const classify = (x, y) => {
+      const pixel = context.getImageData(x, y, 1, 1).data;
+      if (pixel[3] < 40) return "empty";
+      if (pixel[0] < 80 && pixel[1] < 80 && pixel[2] < 80) return "stroke";
+      if (pixel[0] > 200 && pixel[1] > 200 && pixel[2] > 200) return "fill";
+      return "mixed";
+    };
+    // The last wide quad lies outside the body, so its middle is inside the ribbon.
+    const probeOf = tails => {
+      const alone = { ...item, tails };
+      const quads = tailShapes(alone, alone.w, alone.h).polygons.filter(polygon => polygon.length === 4);
+      const wide = quads.filter(quad => Math.hypot(quad[1][0] - quad[2][0], quad[1][1] - quad[2][1]) >= 8);
+      const quad = wide[wide.length - 1];
+      const px = Math.round(item.x + (quad[0][0] + quad[2][0]) / 2);
+      const py = Math.round(item.y + (quad[0][1] + quad[2][1]) / 2);
+      return { x: px, y: py, kind: classify(px, py) };
+    };
+    return {
+      single: tailShapes({ ...item, tails: [entry.tail] }, item.w, item.h).polygons.length,
+      both: tailShapes(item, item.w, item.h).polygons.length,
+      probes: [{ tip: entry.tail.tip, ...probeOf([entry.tail]) }, { tip: second.tip, ...probeOf([second]) }],
+    };
+  }, entry);
+}
+
+async function tailDropdown(page) {
+  const id = await page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    renderCanvas();
+    syncProperties();
+    return item.id;
+  });
+  const read = probe => page.evaluate(({ id, probe }) => {
+    const item = state.elements.find(element => element.id === id);
+    const context = canvas.getContext("2d");
+    const shapes = tailShapes(item, item.w, item.h);
+    const quads = shapes.polygons.filter(polygon => polygon.length === 4);
+    const wide = quads.filter(quad => Math.hypot(quad[1][0] - quad[2][0], quad[1][1] - quad[2][1]) >= 8);
+    const quad = wide.length ? wide[wide.length - 1] : null;
+    const point = quad ? { x: Math.round(item.x + (quad[0][0] + quad[2][0]) / 2), y: Math.round(item.y + (quad[0][1] + quad[2][1]) / 2) } : probe;
+    const pixel = point ? context.getImageData(point.x, point.y, 1, 1).data : null;
+    const kind = !pixel ? null : pixel[3] < 40 ? "empty" : (pixel[0] < 80 && pixel[1] < 80 && pixel[2] < 80) ? "stroke" : (pixel[0] > 200 && pixel[1] > 200 && pixel[2] > 200) ? "fill" : "mixed";
+    return {
+      tailCount: item.tails.length,
+      tip: item.tails[0] ? { ...item.tails[0].tip } : null,
+      polygons: shapes.polygons.length,
+      selectValue: document.querySelector("#properties [data-key=\"tail\"]").value,
+      point,
+      kind,
+    };
+  }, { id, probe });
+  const before = await read(null);
+  await page.selectOption("#properties [data-key=\"tail\"]", "bottom-right");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const created = await read(null);
+  await page.selectOption("#properties [data-key=\"tail\"]", "none");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const cleared = await read(created.point);
+  return { before, created, cleared };
+}
+
 (async () => {
   const server = spawn(process.env.PYTHON || "python", ["-u", "tests/serve_browser_test.py"], { cwd: path.resolve(__dirname, "..") });
   server.stderr.on("data", () => {});
@@ -174,6 +279,26 @@ async function legacyMigration(page) {
     assert.equal(migration.extra_tails, undefined, "поле extra_tails удалено");
     assert.equal(migration.tail_tip_x, undefined, "поле tail_tip_x удалено");
     assert.equal(migration.tail_side, undefined, "поле tail_side удалено");
+
+    const multi = await twoTails(page);
+    assert.equal(multi.single, 26, "один хвост по умолчанию даёт 26 многоугольников");
+    assert.equal(multi.both, 2 * multi.single, "два хвоста дают вдвое больше многоугольников");
+    multi.probes.forEach(probe => {
+      assert.equal(probe.kind, "fill", `хвост ${JSON.stringify(probe.tip)} залит`);
+    });
+
+    const dropdown = await tailDropdown(page);
+    assert.equal(dropdown.before.tailCount, 0, "у нового бабла хвоста нет");
+    assert.equal(dropdown.before.selectValue, "none", "список Tail показывает none");
+    assert.equal(dropdown.created.tailCount, 1, "выбор стороны создаёт хвост");
+    assert.deepEqual(dropdown.created.tip, { x: 0.95, y: 1.18 }, "кончик по умолчанию для bottom-right");
+    assert.equal(dropdown.created.polygons, 26, "хвост из списка даёт 26 многоугольников");
+    assert.equal(dropdown.created.kind, "fill", "хвост из списка залит на холсте");
+    assert.equal(dropdown.created.selectValue, "bottom-right", "список Tail показывает выбранную сторону");
+    assert.equal(dropdown.cleared.tailCount, 0, "none очищает хвост");
+    assert.equal(dropdown.cleared.polygons, 0, "после очистки многоугольников нет");
+    assert.equal(dropdown.cleared.kind, "empty", "после очистки хвост исчез с холста");
+    assert.equal(dropdown.cleared.selectValue, "none", "список Tail показывает none после очистки");
 
     assert.deepEqual(pageErrors, []);
     console.log("bubble_tail_browser_smoke: OK");

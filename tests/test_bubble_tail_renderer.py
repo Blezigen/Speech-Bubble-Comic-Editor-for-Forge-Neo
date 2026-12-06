@@ -293,3 +293,25 @@ def test_ribbon_tail_on_a_path_body():
     assert abs(lowest[0] - (entry["x"] + entry["w"] * 0.05)) < 0.5
     assert abs(lowest[1] - (entry["y"] + entry["h"] * 1.18)) < 0.5
 
+
+def test_two_tails_on_one_bubble():
+    entry = next(case for case in CASES if case["name"] == "oval-default")
+    second = {"tip": {"x": 0.95, "y": 1.18}, "bends": [], "style": "pointed"}
+    element = _element(entry)
+    element["tails"] = [entry["tail"], second]
+    polygons, circles = renderer._tail_shapes(element, 1)
+    assert circles == []
+    single = renderer._tail_shapes(_element(entry), 1)[0]
+    assert len(polygons) == 2 * len(single)
+    assert len(_quads(polygons)) == 2 * len(_quads(single))
+    overlay = _render([element])
+    for tail in (entry["tail"], second):
+        alone = _element(entry)
+        alone["tails"] = [tail]
+        quads = _quads(renderer._tail_shapes(alone, 1)[0])
+        # The last wide quad lies outside the body, so its middle is inside the ribbon.
+        wide = [quad for quad in quads if math.hypot(quad[1][0] - quad[2][0], quad[1][1] - quad[2][1]) >= 8]
+        probe = wide[-1]
+        px = int(round((probe[0][0] + probe[2][0]) / 2))
+        py = int(round((probe[0][1] + probe[2][1]) / 2))
+        assert _classify(overlay.getpixel((px, py))) == "fill", f"хвост {tail['tip']} не залит"
