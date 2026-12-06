@@ -98,7 +98,9 @@ async function tipInsideBody(page) {
   await page.mouse.move(start.center.x, start.center.y, { steps: 8 });
   const inside = await page.evaluate(id => {
     const item = state.elements.find(element => element.id === id);
-    return { tip: { ...item.tails[0].tip }, polygons: tailShapes(item, item.w, item.h).polygons.length };
+    const tip = { ...item.tails[0].tip };
+    const w = Math.max(1, Number(item.w) || 1), h = Math.max(1, Number(item.h) || 1);
+    return { tip, polygons: tailShapes(item, item.w, item.h).polygons.length, inBody: bubbleBodyInside(item, w, h)(tip.x * w, tip.y * h) };
   }, start.id);
   await page.mouse.move(start.screen.x + 30 * start.ratio, start.screen.y + 40 * start.ratio, { steps: 6 });
   await page.mouse.up();
@@ -144,7 +146,7 @@ async function axisClickKeepsSelection(page) {
     assert.equal(bend.after.activeBend, 0, "активен перетаскиваемый изгиб");
 
     const tipInside = await tipInsideBody(page);
-    assert.deepEqual(tipInside.inside.tip, tipInside.before, "кончик не уходит внутрь корпуса");
+    assert.equal(tipInside.inside.inBody, false, "кончик не уходит внутрь корпуса");
     assert.ok(tipInside.inside.polygons > 0, "хвост продолжает рисоваться");
     assert.ok(Math.abs(tipInside.outside.tip.x - tipInside.before.x) > 0.01, "после выхода наружу кончик снова двигается");
 
