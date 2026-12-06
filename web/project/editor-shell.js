@@ -1973,6 +1973,37 @@ function drawBasicSymbol(item,kind){const x=Number(item.x)||0,y=Number(item.y)||
     function findTailHandle(item,point){if(item.type!=="bubble"||!Array.isArray(item.tails)||!item.tails.length)return null;const radius=28/state.zoom;for(let index=0;index<item.tails.length;index+=1){const handle=visualTailPoint(item,index);if(handle&&Math.hypot(point.x-handle.x,point.y-handle.y)<=radius)return{tailIndex:index,point:handle};}return null;}
     function findTailBendHandle(item,point){if(item.type!=="bubble"||!Array.isArray(item.tails)||!item.tails.length)return null;const radius=20/state.zoom,tailIndex=clampTailIndex(item);for(const bend of tailBends(item,tailIndex)){const handle=localToVisual(item,Math.max(-2,Math.min(3,bend.x)),Math.max(-2,Math.min(3,bend.y)));if(Math.hypot(point.x-handle.x,point.y-handle.y)<=radius)return{tailIndex,bendIndex:bend.index,point:handle};}return null;}
     function findTailAxis(item,point){if(item.type!=="bubble"||!Array.isArray(item.tails)||!item.tails.length)return null;const tailIndex=clampTailIndex(item),axis=tailAxisPoints(item,tailIndex),tolerance=12/state.zoom,w=Math.max(1,Number(item.w)||1),h=Math.max(1,Number(item.h)||1),inside=bubbleBodyInside(item,w,h);let best=null;for(let index=0;index<axis.length-1;index+=1){const a=axis[index],b=axis[index+1],dx=b.x-a.x,dy=b.y-a.y,length=dx*dx+dy*dy,t=length>0?Math.max(0,Math.min(1,((point.x-a.x)*dx+(point.y-a.y)*dy)/length)):0,x=a.x+dx*t,y=a.y+dy*t,distance=Math.hypot(point.x-x,point.y-y);if(distance<=tolerance&&(!best||distance<best.distance)){const local=visualToLocal(item,{x,y});best={tailIndex,sampleIndex:index+t,distance,point:{x,y},outside:!inside(local.x*w,local.y*h)};}}return best;}
+    function addTailBendAt(item,tailIndex,sampleIndex,point){
+      const tail=Array.isArray(item?.tails)?item.tails[tailIndex]:null;
+      if(!tail)return false;
+      const bends=Array.isArray(tail.bends)?tail.bends:[];
+      if(bends.length>=16)return false;
+      const local=visualToLocal(item,point),bend={x:Math.max(-2,Math.min(3,Math.round(local.x*1000)/1000)),y:Math.max(-2,Math.min(3,Math.round(local.y*1000)/1000))},segment=Math.max(0,Math.min(bends.length,Math.floor(sampleIndex/24)));
+      pushUndo();
+      bends.splice(segment,0,bend);
+      tail.bends=bends;
+      tail.auto_curve=false;
+      state.tailIndex=tailIndex;state.tailBendIndex=segment;
+      syncProperties();render();
+      return true;
+    }
+    function removeTailBend(item,tailIndex,bendIndex,recordUndo=true){
+      const tail=Array.isArray(item?.tails)?item.tails[tailIndex]:null,bends=Array.isArray(tail?.bends)?tail.bends:[];
+      if(!tail||bendIndex<0||bendIndex>=bends.length)return false;
+      if(recordUndo)pushUndo();
+      bends.splice(bendIndex,1);
+      tail.bends=bends;
+      tail.auto_curve=false;
+      state.tailBendIndex=null;
+      syncProperties();render();
+      return true;
+    }
+    function deleteActiveTailBend(){
+      const item=state.elements.find(element=>element.id===state.selected);
+      if(!item||item.type!=="bubble"||item.locked||state.vectorEditId||state.selection.length!==1)return false;
+      if(state.tailBendIndex===null||state.tailBendIndex===undefined)return false;
+      return removeTailBend(item,clampTailIndex(item),state.tailBendIndex,true);
+    }
     function emphasisCenterPoint(item){return localToVisual(item,emphasisClamp(item.center_x,-.5,1.5,.5),emphasisClamp(item.center_y,-.5,1.5,.5));}
     function findEmphasisCenterHandle(item,point){if(item?.type!=="emphasis_lines")return null;const handle=emphasisCenterPoint(item),radius=16/state.zoom;return Math.hypot(point.x-handle.x,point.y-handle.y)<=radius?handle:null;}
     function drawEmphasisCenterHandle(item){const point=emphasisCenterPoint(item),radius=9/state.zoom;ctx.save();ctx.beginPath();ctx.arc(point.x,point.y,radius,0,Math.PI*2);ctx.fillStyle="#ffd34d";ctx.fill();ctx.strokeStyle="#332600";ctx.lineWidth=2/state.zoom;ctx.stroke();ctx.beginPath();ctx.moveTo(point.x-radius*1.5,point.y);ctx.lineTo(point.x+radius*1.5,point.y);ctx.moveTo(point.x,point.y-radius*1.5);ctx.lineTo(point.x,point.y+radius*1.5);ctx.stroke();ctx.restore();}
@@ -2996,7 +3027,20 @@ function drawBasicSymbol(item,kind){const x=Number(item.x)||0,y=Number(item.y)||
        else{const hit=findHit(p);if(hit){layerSelectionAnchorId=hit.id;if(event.shiftKey||event.ctrlKey||event.metaKey){setSelection(selectionIdsFor(hit,true),hit.id);state.drag=null;}else{const preserveMultiple=state.selection.length>1&&state.selection.includes(hit.id);if(preserveMultiple)state.selected=hit.id;else setSelection(selectionIdsFor(hit),hit.id);const moving=selectedItems().filter(canvasItemEditable);if(moving.length){pushUndo();state.drag={mode:"move",items:moving.map(layer=>({item:layer,x:layer.x,y:layer.y})),sx:p.x,sy:p.y};}else state.drag=null;}}else{setSelection([],null);layerSelectionAnchorId="";state.drag=null;state.vectorEditId=null;state.vectorAnchorIndex=null;state.vectorAddMode=false;}}
       syncProperties();render();canvas.setPointerCapture(event.pointerId);
     });
-    canvas.addEventListener("dblclick",event=>{if(event.button!==0||imageCropEdit||document.querySelector(".sb-image-crop-dialog"))return;const point=imagePoint(event),structuralEditor=activeStructuralEditor();if(structuralEditor?.startImageCropAt?.(point)){event.preventDefault();event.stopPropagation();return;}const hit=findHit(point,true);if(!hit||hit.type!=="image"||hit.locked)return;event.preventDefault();event.stopPropagation();setSelection([hit.id],hit.id);syncProperties();startImageCropEdit(hit);});
+    canvas.addEventListener("dblclick",event=>{
+      if(event.button!==0||imageCropEdit||document.querySelector(".sb-image-crop-dialog"))return;
+      const point=imagePoint(event),structuralEditor=activeStructuralEditor();
+      const item=state.elements.find(element=>element.id===state.selected);
+      if(item&&item.type==="bubble"&&!item.locked&&!state.vectorEditId&&state.selection.length===1&&Array.isArray(item.tails)&&item.tails.length){
+        if(findTailHandle(item,point)){event.preventDefault();event.stopPropagation();return;}
+        const bendHit=findTailBendHandle(item,point);
+        if(bendHit){event.preventDefault();event.stopPropagation();removeTailBend(item,bendHit.tailIndex,bendHit.bendIndex,false);return;}
+        const axisHit=findTailAxis(item,point);
+        if(axisHit){event.preventDefault();event.stopPropagation();addTailBendAt(item,axisHit.tailIndex,axisHit.sampleIndex,axisHit.point);return;}
+      }
+      if(structuralEditor?.startImageCropAt?.(point)){event.preventDefault();event.stopPropagation();return;}
+      const hit=findHit(point,true);if(!hit||hit.type!=="image"||hit.locked)return;event.preventDefault();event.stopPropagation();setSelection([hit.id],hit.id);syncProperties();startImageCropEdit(hit);
+    });
     canvas.addEventListener("contextmenu",event=>{if(!comicEditor?.isActive()){const hit=findHit(imagePoint(event),true);if(hit){event.preventDefault();setSelection([hit.id],hit.id);syncProperties();updateLayerMenuState();const menu=document.getElementById("layerMenu");menu.style.left=`${Math.min(event.clientX,window.innerWidth-190)}px`;menu.style.top=`${Math.min(event.clientY,window.innerHeight-220)}px`;menu.classList.add("open");return;}}if(comicEditor?.handleContextMenu(event,imagePoint(event))){event.preventDefault();event.stopPropagation();}});
     canvas.addEventListener("pointermove",(event)=>{
       const p=imagePoint(event);if(imageCropEdit){const item=activeImageCropItem(),handle=item?cropHandleAt(item,p):"";const cursor=imageCropEdit.drag?.handle==="move"||handle==="move"?"move":handle.includes("n")&&handle.includes("w")||handle.includes("s")&&handle.includes("e")?"nwse-resize":handle.includes("n")&&handle.includes("e")||handle.includes("s")&&handle.includes("w")?"nesw-resize":handle.includes("w")||handle.includes("e")?"ew-resize":handle.includes("n")||handle.includes("s")?"ns-resize":"crosshair";canvas.style.cursor=cursor;viewport.style.cursor=cursor;if(imageCropEdit.drag)moveImageCropPointer(p);return;}const structuralEditor=activeStructuralEditor(),structuralCursor=structuralEditor?.pointerCursorAt?.(p)||"";if(!state.drag){const cursor=structuralCursor||(state.spaceDown?"grab":"default");canvas.style.cursor=cursor;viewport.style.cursor=cursor;}if(generalComicEditor?.isActive()&&generalComicEditor.handlePointerMove(p,event))return;if(comicEditor?.handlePointerMove(event,p))return;let d=state.drag;if(!d||d.mode==="pan")return;if(d.mode==="alt-duplicate-pending"){if(Math.hypot(event.clientX-d.clientX,event.clientY-d.clientY)<4)return;pushUndo();const copiedGroups=new Map(),copies=d.items.map(item=>{const copy=JSON.parse(JSON.stringify(item));copy.id=id();copy.locked=false;if(copy.group_id){if(!copiedGroups.has(copy.group_id))copiedGroups.set(copy.group_id,`group-${id()}`);copy.group_id=copiedGroups.get(copy.group_id);}return copy;});state.elements.push(...copies);setSelection(copies.map(item=>item.id),copies.at(-1)?.id||null);state.drag={mode:"move",items:copies.map(item=>({item,x:item.x,y:item.y})),sx:d.sx,sy:d.sy,altDuplicate:true};d=state.drag;}
@@ -3224,7 +3268,7 @@ function drawBasicSymbol(item,kind){const x=Number(item.x)||0,y=Number(item.y)||
       if(imageCropEdit&&!editing&&!modifier&&key==="c"){event.preventDefault();confirmImageCropEdit();return;}
       if(imageCropEdit&&!editing&&modifier&&(key==="z"||key==="y")){event.preventDefault();return;}
       if(!imageCropEdit&&!editing&&!modifier&&key==="c"&&!document.querySelector(".sb-image-crop-dialog")){const structuralEditor=activeStructuralEditor();if(structuralEditor?.startImageCrop?.()){event.preventDefault();return;}const selectedImage=state.elements.find(item=>item.id===state.selected&&item.type==="image");if(selectedImage&&state.selection.length===1){event.preventDefault();startImageCropEdit(selectedImage);return;}}
-      if(!editing&&(event.key==="Delete"||event.key==="Backspace")&&state.selection.length){event.preventDefault();if(state.vectorEditId&&state.vectorAnchorIndex!==null)deleteVectorPoint();else deleteSelected();return;}
+      if(!editing&&(event.key==="Delete"||event.key==="Backspace")&&state.selection.length){event.preventDefault();if(state.vectorEditId&&state.vectorAnchorIndex!==null)deleteVectorPoint();else if(!deleteActiveTailBend())deleteSelected();return;}
       if(!editing&&comicEditor?.handleKeyDown(event))return;
       if(!editing&&!modifier&&key==="t"){event.preventDefault();addTextLayer();return;}
       if(modifier&&key==="c"&&!editing){event.preventDefault();copySelected();return;}
@@ -3243,7 +3287,7 @@ function drawBasicSymbol(item,kind){const x=Number(item.x)||0,y=Number(item.y)||
       if(event.key==="Escape"&&document.getElementById("fontBrowser").classList.contains("open")){event.preventDefault();closeFontBrowser();document.getElementById("fontPickerButton").focus();return;}
       if(event.key==="Escape"&&isFrameSelected(state.elements.find(item=>item.id===state.selected))){event.preventDefault();setSelection([],null);syncProperties();render();return;}
       if(event.key==="Escape"&&state.vectorEditId){event.preventDefault();state.vectorEditId=null;state.vectorAnchorIndex=null;state.vectorAddMode=false;syncProperties();render();return;}
-      if(!editing&&(event.key==="Delete"||event.key==="Backspace")){event.preventDefault();if(state.vectorEditId&&state.vectorAnchorIndex!==null)deleteVectorPoint();else deleteSelected();return;}
+      if(!editing&&(event.key==="Delete"||event.key==="Backspace")){event.preventDefault();if(state.vectorEditId&&state.vectorAnchorIndex!==null)deleteVectorPoint();else if(!deleteActiveTailBend())deleteSelected();return;}
       if(!editing&&["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(event.key)){event.preventDefault();const amount=event.shiftKey?10:1;nudgeSelected(event.key==="ArrowLeft"?-amount:event.key==="ArrowRight"?amount:0,event.key==="ArrowUp"?-amount:event.key==="ArrowDown"?amount:0);return;}
       if(event.code!=="Space"||editing)return;event.preventDefault();state.spaceDown=true;canvas.style.cursor="grab";viewport.style.cursor="grab";
     });

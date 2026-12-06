@@ -414,6 +414,49 @@ async function rotateHandleOverAxis(page) {
   }, { id: start.id, rotation: start.rotation, axisHit: start.axisHit, axisOutside: start.axisOutside, rotateHandle: start.rotateHandle });
 }
 
+async function bendAddRemove(page) {
+  const setup = await page.evaluate(() => {
+    state.elements.length = 0;
+    const item = defaultBubble("base-oval");
+    item.x = 200; item.y = 150; item.w = 380; item.h = 245;
+    item.comic_scope = "free"; item.general_comic_scope = "page";
+    item.merge_overlap = false;
+    item.tails = [{ tip: { x: 0.05, y: 1.18 }, bends: [], base_width: 0.28, tip_width: 0, taper: 2, fillet: 0.09, style: "pointed" }];
+    state.elements.push(item);
+    setSelection([item.id], item.id);
+    state.backgroundVisible = false;
+    renderCanvas();
+    const axis = tailAxisPoints(item, 0);
+    const point = axis[Math.floor(axis.length * 0.7)];
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return { id: item.id, ratio, screen: { x: rect.left + point.x * ratio, y: rect.top + point.y * ratio } };
+  });
+  await page.mouse.dblclick(setup.screen.x, setup.screen.y);
+  const added = await page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    const handle = item.tails[0].bends.length ? visualBendPoint(item, 0, 0) : null;
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width / state.width;
+    return {
+      count: item.tails[0].bends.length,
+      autoCurve: item.tails[0].auto_curve === true,
+      activeBend: state.tailBendIndex,
+      handle: handle ? { x: rect.left + handle.x * ratio, y: rect.top + handle.y * ratio } : null,
+    };
+  }, setup.id);
+  if (added.handle) await page.mouse.dblclick(added.handle.x, added.handle.y);
+  const removedByDoubleClick = await page.evaluate(id => state.elements.find(element => element.id === id).tails[0].bends.length, setup.id);
+  await page.mouse.dblclick(setup.screen.x, setup.screen.y);
+  const readded = await page.evaluate(id => state.elements.find(element => element.id === id).tails[0].bends.length, setup.id);
+  await page.keyboard.press("Delete");
+  const removedByKey = await page.evaluate(id => {
+    const item = state.elements.find(element => element.id === id);
+    return { count: item.tails[0].bends.length, elements: state.elements.length, activeBend: state.tailBendIndex };
+  }, setup.id);
+  return { added, removedByDoubleClick, readded, removedByKey };
+}
+
 (async () => {
   const server = spawn(process.env.PYTHON || "python", ["-u", "tests/serve_browser_test.py"], { cwd: path.resolve(__dirname, "..") });
   server.stderr.on("data", () => {});
@@ -521,6 +564,15 @@ async function rotateHandleOverAxis(page) {
     assert.equal(rotateOverAxis.rotateHandle, true, "под указателем есть ручка поворота");
     assert.ok(rotateOverAxis.turned > 0.5, "ручка поворота работает поверх оси");
     assert.equal(rotateOverAxis.selected, true, "выделение сохранено");
+
+    const bends = await bendAddRemove(page);
+    assert.equal(bends.added.count, 1, "двойной клик по оси добавляет изгиб");
+    assert.equal(bends.added.autoCurve, false, "добавление изгиба выключает авто-изгиб");
+    assert.equal(bends.added.activeBend, 0, "новый изгиб активен");
+    assert.equal(bends.removedByDoubleClick, 0, "двойной клик по ручке удаляет изгиб");
+    assert.equal(bends.readded, 1, "изгиб добавляется повторно");
+    assert.equal(bends.removedByKey.count, 0, "Delete удаляет активный изгиб");
+    assert.equal(bends.removedByKey.elements, 1, "Delete не удаляет бабл");
 
     assert.deepEqual(pageErrors, []);
     console.log("bubble_tail_browser_smoke: OK");
