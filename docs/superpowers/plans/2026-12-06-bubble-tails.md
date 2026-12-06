@@ -106,6 +106,8 @@ assert.equal(core.presetSideForTip({ x: 0.04, y: 1.2 }), "bottom-left");
 assert.equal(core.presetSideForTip({ x: -0.2, y: 0.45 }), "left");
 assert.equal(core.presetSideForTip({ x: 0.5, y: 0.5 }), "left");
 assert.equal(core.presetSideForTip({ x: "x", y: 1 }), "none");
+assert.equal(core.presetSideForTip({ x: 0.5, y: 1.18 }), "bottom-left");
+assert.equal(core.presetSideForTip({ x: 0.5, y: -0.18 }), "top-left");
 
 // 4. Перевод старых полей.
 assert.deepEqual(core.tailsFromLegacyFields({}), []);
@@ -185,7 +187,7 @@ Expected: FAIL — `Cannot find module ../web/project/bubble-tail-core.js`.
     for (const side of SIDE_ORDER) {
       const preset = defaultTipForSide(side);
       const distance = Math.hypot(preset.x - x, preset.y - y);
-      if (distance < bestDistance) {
+      if (distance < bestDistance - 1e-9) {
         best = side;
         bestDistance = distance;
       }
@@ -296,6 +298,9 @@ const EMPTY = { polygons: [], circles: [], axis: [], exit: null };
   const direction = [tip[0] - w / 2, tip[1] - h / 2];
   const length = Math.hypot(direction[0], direction[1]);
   const normal = [-direction[1] / length, direction[0] / length];
+  const exitT = 1 / Math.hypot(direction[0] / (w / 2), direction[1] / (h / 2));
+  const expectedExit = [w / 2 + direction[0] * exitT, h / 2 + direction[1] * exitT];
+  assert.ok(near(result.exit, expectedExit), "точка выхода — пересечение оси с контуром корпуса");
   const half = 0.28 * Math.min(w, h) / 2;
   const leftBase = [result.exit[0] + normal[0] * half, result.exit[1] + normal[1] * half];
   const rightBase = [result.exit[0] - normal[0] * half, result.exit[1] - normal[1] * half];
