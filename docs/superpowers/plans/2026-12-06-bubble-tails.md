@@ -426,6 +426,16 @@ Expected: FAIL — `core.buildTail is not a function`.
   const lerpPoint = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   const pointDistance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
+  // Точка на границе между inner (внутри корпуса) и outer (снаружи): iterations делений пополам, возвращается наружная точка.
+  const bisectToContour = (inner, outer, inside, iterations) => {
+    let innerPoint = inner, outerPoint = outer;
+    for (let step = 0; step < iterations; step += 1) {
+      const middle = [(innerPoint[0] + outerPoint[0]) / 2, (innerPoint[1] + outerPoint[1]) / 2];
+      if (inside(middle[0], middle[1])) innerPoint = middle; else outerPoint = middle;
+    }
+    return outerPoint;
+  };
+
   function wrapAngle(angle) {
     let value = angle;
     while (value > Math.PI) value -= 2 * Math.PI;
@@ -480,13 +490,8 @@ Expected: FAIL — `core.buildTail is not a function`.
       if (inside(axis[index - 1][0], axis[index - 1][1]) && !inside(axis[index][0], axis[index][1])) { exitIndex = index; break; }
     }
     if (exitIndex < 0) return null;
-    let inner = axis[exitIndex - 1], outer = axis[exitIndex];
-    for (let step = 0; step < 40; step += 1) {
-      const middle = [(inner[0] + outer[0]) / 2, (inner[1] + outer[1]) / 2];
-      if (inside(middle[0], middle[1])) inner = middle; else outer = middle;
-    }
-    const exit = outer;
-    const exitLength = lengths[exitIndex - 1] + pointDistance(outer, axis[exitIndex - 1]);
+    const exit = bisectToContour(axis[exitIndex - 1], axis[exitIndex], inside, 40);
+    const exitLength = lengths[exitIndex - 1] + pointDistance(exit, axis[exitIndex - 1]);
 
     const widths = [], thetas = [];
     for (let index = 0; index < count; index += 1) {
@@ -553,11 +558,7 @@ Expected: FAIL — `core.buildTail is not a function`.
         outerPoint = point;
         innerPoint = origin;
       }
-      for (let step = 0; step < 40; step += 1) {
-        const middle = [(outerPoint[0] + innerPoint[0]) / 2, (outerPoint[1] + innerPoint[1]) / 2];
-        if (inside(middle[0], middle[1])) innerPoint = middle; else outerPoint = middle;
-      }
-      return outerPoint;
+      return bisectToContour(innerPoint, outerPoint, inside, 40);
     };
 
     const crossings = (cx, cy, eps = 1.5, samples = 64) => {
@@ -594,12 +595,7 @@ Expected: FAIL — `core.buildTail is not a function`.
         if (inside(edge[index - 1][0], edge[index - 1][1]) && !inside(edge[index][0], edge[index][1])) { crossingIndex = index; break; }
       }
       if (crossingIndex < 0) return null;
-      let innerEdge = edge[crossingIndex - 1], outerEdge = edge[crossingIndex];
-      for (let step = 0; step < 40; step += 1) {
-        const middle = [(innerEdge[0] + outerEdge[0]) / 2, (innerEdge[1] + outerEdge[1]) / 2];
-        if (inside(middle[0], middle[1])) innerEdge = middle; else outerEdge = middle;
-      }
-      const junction = outerEdge;
+      const junction = bisectToContour(edge[crossingIndex - 1], edge[crossingIndex], inside, 40);
       let far = junction;
       for (let index = crossingIndex; index < edge.length; index += 1) {
         if (pointDistance(edge[index], junction) >= 6) { far = edge[index]; break; }
@@ -1176,6 +1172,19 @@ def _distance(a, b):
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
+# Точка на границе между inner (внутри корпуса) и outer (снаружи): iterations делений пополам, возвращается наружная точка.
+def _bisect_to_contour(inner, outer, inside, iterations):
+    inner_point = inner
+    outer_point = outer
+    for _ in range(iterations):
+        middle = ((inner_point[0] + outer_point[0]) / 2, (inner_point[1] + outer_point[1]) / 2)
+        if inside(middle[0], middle[1]):
+            inner_point = middle
+        else:
+            outer_point = middle
+    return outer_point
+
+
 def _wrap_angle(angle):
     value = angle
     while value > math.pi:
@@ -1231,16 +1240,8 @@ def _build_tail_geometry(params, w, h, inside):
     )
     if exit_index is None:
         return None
-    inner = axis[exit_index - 1]
-    outer = axis[exit_index]
-    for _ in range(40):
-        middle = ((inner[0] + outer[0]) / 2, (inner[1] + outer[1]) / 2)
-        if inside(middle[0], middle[1]):
-            inner = middle
-        else:
-            outer = middle
-    exit_point = outer
-    exit_length = lengths[exit_index - 1] + _distance(outer, axis[exit_index - 1])
+    exit_point = _bisect_to_contour(axis[exit_index - 1], axis[exit_index], inside, 40)
+    exit_length = lengths[exit_index - 1] + _distance(exit_point, axis[exit_index - 1])
 
     widths = []
     thetas = []
@@ -1311,13 +1312,7 @@ def _build_tail_geometry(params, w, h, inside):
         else:
             outer_point = point
             inner_point = origin
-        for _ in range(40):
-            middle = ((outer_point[0] + inner_point[0]) / 2, (outer_point[1] + inner_point[1]) / 2)
-            if inside(middle[0], middle[1]):
-                inner_point = middle
-            else:
-                outer_point = middle
-        return outer_point
+        return _bisect_to_contour(inner_point, outer_point, inside, 40)
 
     def crossings(cx, cy, eps=1.5, samples=64):
         found = []
@@ -1356,15 +1351,7 @@ def _build_tail_geometry(params, w, h, inside):
                 break
         if crossing_index is None:
             return None
-        inner_edge = edge[crossing_index - 1]
-        outer_edge = edge[crossing_index]
-        for _ in range(40):
-            middle = ((inner_edge[0] + outer_edge[0]) / 2, (inner_edge[1] + outer_edge[1]) / 2)
-            if inside(middle[0], middle[1]):
-                inner_edge = middle
-            else:
-                outer_edge = middle
-        junction = outer_edge
+        junction = _bisect_to_contour(edge[crossing_index - 1], edge[crossing_index], inside, 40)
         far = junction
         for index in range(crossing_index, len(edge)):
             if _distance(edge[index], junction) >= 6.0:
