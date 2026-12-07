@@ -362,6 +362,35 @@ async function tailsAndDots(page) {
   });
 }
 
+async function tailOverlap(page) {
+  return page.evaluate(() => {
+    const makeBubble = (options) => {
+      const bubble = defaultBubble("base-oval");
+      bubble.comic_scope = "free";
+      bubble.general_comic_scope = "page";
+      bubble.merge_overlap = true;
+      Object.assign(bubble, options);
+      return bubble;
+    };
+    const run = (items) => {
+      state.elements.length = 0;
+      items.forEach(item => state.elements.push(item));
+      state.backgroundVisible = false;
+      renderCanvas();
+      return bubbleMergeInfo.size;
+    };
+    const parent = () => makeBubble({ x: 100, y: 100, w: 380, h: 245, fill: "#ff0000", tails: [] });
+    const child = (tip) => makeBubble({
+      x: 560, y: 300, w: 380, h: 245, fill: "#00ff00",
+      tails: [{ tip, bends: [], base_width: 0.28, tip_width: 0.08, taper: 1.0, fillet: 0, style: "pointed" }],
+    });
+    return {
+      reaching: run([parent(), child({ x: -0.5526, y: 0.0 })]),
+      away: run([parent(), child({ x: 1.2, y: 0.5 })]),
+    };
+  });
+}
+
 async function opacityDensity(page) {
   return page.evaluate(() => {
     const makeBubble = (options) => {
@@ -531,12 +560,19 @@ async function dialogueBubbleRenders(page) {
     assert.deepEqual(tails.dots, [[255, 0, 0, 255], [255, 0, 0, 255]], "the thought dots take the parent fill");
     assert.equal(tails.green, 0, "the fill colour of the child is never drawn next to the thought dots");
 
+    const tailMerge = await tailOverlap(page);
+    assert.equal(tailMerge.reaching, 2, "a tail that reaches into another bubble merges the pair");
+    assert.equal(tailMerge.away, 0, "a tail that points away keeps the bubbles apart");
+
     const opacity = await opacityDensity(page);
     assert.ok(
       Math.abs(opacity.parentOnly - opacity.childOnly) <= 1,
       "the merged figure is equally dense in the parent-only and the child-only zone"
     );
-    assert.ok(opacity.overlap > opacity.parentOnly, "the overlap zone of the merged figure is denser");
+    assert.ok(
+      Math.abs(opacity.overlap - opacity.parentOnly) <= 1,
+      "the overlap zone of the merged figure is as dense as the rest"
+    );
 
     assert.deepEqual(pageErrors, []);
     console.log("bubble_merge_browser_smoke: OK");

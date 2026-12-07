@@ -1572,7 +1572,7 @@
     function bubbleBodyMaskKey(item,scale){
       const points=Array.isArray(item.path_points)&&item.path_points.length>=3?item.path_points:null;
       const path=points?points.map(point=>[point.x,point.y,point.in_x??null,point.in_y??null,point.out_x??null,point.out_y??null].join(",")).join(";"):String(item.shape||"");
-      return [Number(item.x)||0,Number(item.y)||0,Math.max(1,Number(item.w)||1),Math.max(1,Number(item.h)||1),Number(item.rotation)||0,item.flip_x?1:0,item.flip_y?1:0,String(scale),path].join("|");
+      return [Number(item.x)||0,Number(item.y)||0,Math.max(1,Number(item.w)||1),Math.max(1,Number(item.h)||1),Number(item.rotation)||0,item.flip_x?1:0,item.flip_y?1:0,String(scale),path,JSON.stringify(item.tails||null)].join("|");
     }
     function bubbleMergeMode(){return generalComicEditor?.isActive()?"general":comicEditor?.isActive()?"comic":"single";}
     function isBubbleMergeParticipant(item){if(!item||item.type!=="bubble"||item.visible===false||item.merge_overlap!==true)return false;return !isDialoguePanelItem(item);}
@@ -1580,14 +1580,30 @@
       const angle=(Number(item.rotation)||0)*Math.PI/180,cos=Math.cos(angle),sin=Math.sin(angle),px=(localX-w/2)*(item.flip_x?-1:1),py=(localY-h/2)*(item.flip_y?-1:1);
       return {x:(Number(item.x)||0)+w/2+px*cos-py*sin,y:(Number(item.y)||0)+h/2+px*sin+py*cos};
     }
-    function bubbleBodyMask(item,scale){
-      const x=Number(item.x)||0,y=Number(item.y)||0,w=Math.max(1,Number(item.w)||1),h=Math.max(1,Number(item.h)||1),points=sampleBubblePoints(item,w,h,28).map(point=>bubbleLocalToDocument(item,point.x,point.y,w,h));
+    // Document bounds of the whole shape: body plus tails and thought dots. The overlap test
+    // uses the same geometry the merged figure is drawn from, so a tail that reaches into a
+    // neighbouring bubble merges the pair.
+    function bubbleShapeBounds(item){
+      const w=Math.max(1,Number(item.w)||1),h=Math.max(1,Number(item.h)||1),tail=tailShapes(item,w,h);
+      let localLeft=0,localTop=0,localRight=w,localBottom=h;
+      for(const [localX,localY] of tail.polygons.flat()){localLeft=Math.min(localLeft,localX);localRight=Math.max(localRight,localX);localTop=Math.min(localTop,localY);localBottom=Math.max(localBottom,localY);}
+      for(const circle of tail.circles){localLeft=Math.min(localLeft,circle[0]-circle[2]);localRight=Math.max(localRight,circle[0]+circle[2]);localTop=Math.min(localTop,circle[1]-circle[2]);localBottom=Math.max(localBottom,circle[1]+circle[2]);}
       let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
-      for(const point of points){minX=Math.min(minX,point.x);maxX=Math.max(maxX,point.x);minY=Math.min(minY,point.y);maxY=Math.max(maxY,point.y);}
+      for(const [localX,localY] of [[localLeft,localTop],[localRight,localTop],[localRight,localBottom],[localLeft,localBottom]]){const point=bubbleLocalToDocument(item,localX,localY,w,h);minX=Math.min(minX,point.x);maxX=Math.max(maxX,point.x);minY=Math.min(minY,point.y);maxY=Math.max(maxY,point.y);}
+      return {minX,minY,maxX,maxY,tail,w,h};
+    }
+    function bubbleBodyMask(item,scale){
+      const x=Number(item.x)||0,y=Number(item.y)||0,{minX,minY,maxX,maxY,tail,w,h}=bubbleShapeBounds(item);
       const width=Math.max(1,Math.ceil((maxX-minX)*scale)),height=Math.max(1,Math.ceil((maxY-minY)*scale)),surface=document.createElement("canvas");surface.width=width;surface.height=height;
-      const target=surface.getContext("2d");target.setTransform(scale,0,0,scale,-minX*scale,-minY*scale);target.translate(x+w/2,y+h/2);target.rotate((Number(item.rotation)||0)*Math.PI/180);target.scale(item.flip_x?-1:1,item.flip_y?-1:1);target.translate(-w/2,-h/2);target.fillStyle="#fff";traceBubbleBody(target,item,w,h);target.fill();
-      const pixels=target.getImageData(0,0,width,height).data,data=new Uint8Array(width*height);let area=0;
-      for(let index=0;index<data.length;index++){if(pixels[index*4+3]>=128){data[index]=1;area++;}}
+      const target=surface.getContext("2d");target.setTransform(scale,0,0,scale,-minX*scale,-minY*scale);target.translate(x+w/2,y+h/2);target.rotate((Number(item.rotation)||0)*Math.PI/180);target.scale(item.flip_x?-1:1,item.flip_y?-1:1);target.translate(-w/2,-h/2);target.fillStyle="#fff";
+      // The overlap ratio stays relative to the body, so counting tails in the mask never
+      // un-merges a pair whose bodies already overlapped.
+      traceBubbleBody(target,item,w,h);target.fill();
+      const bodyPixels=target.getImageData(0,0,width,height).data;let area=0;
+      for(let index=0;index<bodyPixels.length;index+=4){if(bodyPixels[index+3]>=128)area++;}
+      fillBubbleShape(target,item,w,h,tail);
+      const pixels=target.getImageData(0,0,width,height).data,data=new Uint8Array(width*height);
+      for(let index=0;index<data.length;index++){if(pixels[index*4+3]>=128)data[index]=1;}
       return {left:minX,top:minY,right:minX+width/scale,bottom:minY+height/scale,scale,width,height,data,area};
     }
     function bubbleBodiesOverlap(first,second){
@@ -1614,7 +1630,7 @@
       if(!BubbleMergeCore)return;
       if(participants.length<2)return;
       const mode=bubbleMergeMode();let biggest=1;
-      for(const item of participants){const w=Math.max(1,Number(item.w)||1),h=Math.max(1,Number(item.h)||1),angle=(Number(item.rotation)||0)*Math.PI/180;biggest=Math.max(biggest,w*Math.abs(Math.cos(angle))+h*Math.abs(Math.sin(angle)),w*Math.abs(Math.sin(angle))+h*Math.abs(Math.cos(angle)));}
+      for(const item of participants){const bounds=bubbleShapeBounds(item);biggest=Math.max(biggest,bounds.maxX-bounds.minX,bounds.maxY-bounds.minY);}
       const scale=Math.min(1,BubbleMergeCore.MAX_BODY_MASK_SIDE/biggest);
       const maskFor=item=>{const key=bubbleBodyMaskKey(item,scale),cached=bubbleBodyMaskCache.get(item.id);if(cached&&cached.key===key)return cached.mask;const mask=bubbleBodyMask(item,scale);bubbleBodyMaskCache.set(item.id,{key,mask});return mask;};
       bubbleMergeInfo=BubbleMergeCore.computeBubbleMergeGroups(participants,{panelKey:item=>BubbleMergeCore.bubblePanelKey(item,mode),overlaps:(a,b)=>bubbleBodiesOverlap(maskFor(a),maskFor(b))});
@@ -1639,14 +1655,22 @@
       const preset=PRESET_BY_ID.get(item?.preset_id);if(isDialoguePreset(preset)){drawDialogueShape(item,preset);return;}
       const merge=bubbleMergeInfo.get(item.id),styleItem=merge?(state.elements.find(element=>element.id===merge.parentId)||item):item;
       const x=Number(item.x)||0,y=Number(item.y)||0,w=Math.max(1,Number(item.w)||1),h=Math.max(1,Number(item.h)||1),strokeWidth=Math.max(0,Number(styleItem.stroke_width)||0),strokeStyle=styleItem.stroke_style==="double"?"double":"solid",shadowEnabled=!!styleItem.shadow_enabled,shadowX=Number(styleItem.shadow_x)||0,shadowY=Number(styleItem.shadow_y)||0,shadowBlur=Math.max(0,Number(styleItem.shadow_blur)||0),shadowReach=shadowEnabled?shadowBlur*2+Math.max(Math.abs(shadowX),Math.abs(shadowY)):0,tailShapeSet=tailShapes(item,w,h),tailPoints=tailShapeSet.polygons.flat(),dotCircles=tailShapeSet.circles,bodyPoints=sampleBubblePoints(item,w,h,28),xs=[0,w,...bodyPoints.map(point=>point.x),...tailPoints.map(point=>point[0]),...dotCircles.flatMap(circle=>[circle[0]-circle[2],circle[0]+circle[2]])],ys=[0,h,...bodyPoints.map(point=>point.y),...tailPoints.map(point=>point[1]),...dotCircles.flatMap(circle=>[circle[1]-circle[2],circle[1]+circle[2]])],minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys),outlineReach=strokeStyle==="double"?strokeWidth*2.5:strokeWidth,padding=Math.ceil(outlineReach+shadowReach)+3,localWidth=Math.max(1,Math.ceil(maxX-minX+padding*2)),localHeight=Math.max(1,Math.ceil(maxY-minY+padding*2)),offsetX=-minX+padding,offsetY=-minY+padding,opacity=Math.max(0,Math.min(1,finiteOr(styleItem.opacity,1)));
+      if(merge){
+        // A merged figure is painted once, at the step of its parent: one union mask and
+        // one alpha, so the overlap of two members is as dense as the rest of the body.
+        if(!merge.isFirst)return;
+        const union=bubbleUnionMask(merge.members,styleItem),layers=bubbleLayerSet(union.mask,styleItem,shadowEnabled,shadowX,shadowY,shadowBlur);
+        ctx.save();ctx.globalAlpha=opacity;if(shadowEnabled)ctx.drawImage(layers.shadowLayer,union.offsetX,union.offsetY);layers.outlineLayers.forEach(layer=>ctx.drawImage(layer,union.offsetX,union.offsetY));ctx.drawImage(dilatedLayer(union.mask,0,styleItem.fill||"#fff"),union.offsetX,union.offsetY);ctx.restore();
+        for(const member of merge.members){
+          const mw=Math.max(1,Number(member.w)||1),mh=Math.max(1,Number(member.h)||1);
+          ctx.save();ctx.globalAlpha=opacity;ctx.translate((Number(member.x)||0)+mw/2,(Number(member.y)||0)+mh/2);ctx.rotate((Number(member.rotation)||0)*Math.PI/180);ctx.scale(member.flip_x?-1:1,member.flip_y?-1:1);ctx.translate(-mw/2,-mh/2);drawBubbleDecoration(ctx,member,mw,mh);ctx.restore();
+        }
+        return;
+      }
       const mask=document.createElement("canvas");mask.width=localWidth;mask.height=localHeight;const maskContext=mask.getContext("2d");maskContext.translate(offsetX,offsetY);maskContext.fillStyle="#fff";fillBubbleShape(maskContext,item,w,h,tailShapeSet);
       const fillLayer=dilatedLayer(mask,0,styleItem.fill||"#fff");
-      if(merge?.isFirst){
-        const union=bubbleUnionMask(merge.members,styleItem),layers=bubbleLayerSet(union.mask,styleItem,shadowEnabled,shadowX,shadowY,shadowBlur);
-        ctx.save();ctx.globalAlpha=opacity;if(shadowEnabled)ctx.drawImage(layers.shadowLayer,union.offsetX,union.offsetY);layers.outlineLayers.forEach(layer=>ctx.drawImage(layer,union.offsetX,union.offsetY));ctx.restore();
-      }
       ctx.save();ctx.globalAlpha=opacity;ctx.translate(x+w/2,y+h/2);ctx.rotate((Number(item.rotation)||0)*Math.PI/180);ctx.scale(item.flip_x?-1:1,item.flip_y?-1:1);ctx.translate(-w/2,-h/2);
-      if(!merge){const layers=bubbleLayerSet(mask,styleItem,shadowEnabled,shadowX,shadowY,shadowBlur);if(shadowEnabled)ctx.drawImage(layers.shadowLayer,minX-padding,minY-padding);layers.outlineLayers.forEach(layer=>ctx.drawImage(layer,minX-padding,minY-padding));}
+      const layers=bubbleLayerSet(mask,styleItem,shadowEnabled,shadowX,shadowY,shadowBlur);if(shadowEnabled)ctx.drawImage(layers.shadowLayer,minX-padding,minY-padding);layers.outlineLayers.forEach(layer=>ctx.drawImage(layer,minX-padding,minY-padding));
       ctx.drawImage(fillLayer,minX-padding,minY-padding);drawBubbleDecoration(ctx,item,w,h);ctx.restore();
     }
     function drawText(item) { const w=Math.max(1,Number(item.w)||1),h=Math.max(1,Number(item.h)||1),size=integerFontSize(item.font_size),family=textCanvasFamily(item),pad=textPadding(item),scaleX=fontScaleFactor(item,"font_scale_x"),scaleY=fontScaleFactor(item,"font_scale_y"),logicalW=w/scaleX,padX=pad/scaleX,padY=pad/scaleY,spacing=trackingPixels(item,size),strokeWidth=Number(item.stroke_width)||0;ctx.save();ctx.translate((Number(item.x)||0)+w/2,(Number(item.y)||0)+h/2);ctx.rotate((Number(item.rotation)||0)*Math.PI/180);ctx.translate(-w/2,-h/2);ctx.scale(scaleX,scaleY);ctx.font=`${item.italic?"italic ":""}${item.bold?"700 ":""}${size}px "${family}", sans-serif`;ctx.fillStyle=item.color||"#111";ctx.strokeStyle=item.stroke_color||"#fff";ctx.lineWidth=strokeWidth*2;ctx.textBaseline="top";if(item.shadow_enabled){ctx.shadowColor=item.shadow_color||"#000";ctx.shadowOffsetX=(Number(item.shadow_x)||0)/scaleX;ctx.shadowOffsetY=(Number(item.shadow_y)||0)/scaleY;ctx.shadowBlur=Math.max(0,Number(item.shadow_blur)||0)/Math.sqrt(scaleX*scaleY);}const lines=String(item.text||"").split("\n");if(String(item.writing||"").startsWith("vertical")){drawVerticalTextColumns(ctx,item,logicalW,padX,padY,size,spacing,strokeWidth);}else{const lineH=size*1.2;lines.forEach((line,i)=>{const tw=measureTrackedText(line,spacing),tx=item.align==="left"?padX:item.align==="right"?logicalW-padX-tw:(logicalW-tw)/2,ty=padY+i*lineH;drawTrackedText(line,tx,ty,spacing,strokeWidth);if(item.underline)ctx.fillRect(tx,ty+size,tw,Math.max(1,size/18));if(item.strikethrough)ctx.fillRect(tx,ty+size*.55,tw,Math.max(1,size/18));});}ctx.restore(); }

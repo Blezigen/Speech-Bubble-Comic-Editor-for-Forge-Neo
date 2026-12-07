@@ -354,7 +354,7 @@ def test_tails_and_thought_dots_join_the_union_mask():
         assert overlay.getpixel((int(center_x), int(center_y))) == (255, 0, 0, 255)
 
 
-def test_tails_do_not_take_part_in_the_overlap_test():
+def test_tail_reaching_into_another_body_merges():
     parent = _bubble(100, 100, True, fill="#ff0000")
     # The body of the child is far away, but its long tail reaches into the parent body.
     child = _bubble(
@@ -364,7 +364,9 @@ def test_tails_do_not_take_part_in_the_overlap_test():
         fill="#00ff00",
         tails=[{"tip": {"x": -0.5526, "y": 0.0}, "bends": [], "base_width": 0.28, "tip_width": 0.08, "taper": 1.0, "fillet": 0, "style": "pointed"}],
     )
-    assert renderer._bubble_merge_groups([parent, child], 1, "single") == {}
+    groups = renderer._bubble_merge_groups([parent, child], 1, "single")
+    assert len(groups) == 2
+    assert groups[id(child)]["parent"] is parent
     overlay = _render([parent, child])
     polygons, _circles = renderer._tail_shapes(child, 1)
     quads = [polygon for polygon in polygons if len(polygon) == 4]
@@ -373,9 +375,40 @@ def test_tails_do_not_take_part_in_the_overlap_test():
     probe = wide[-1]
     tail_x = int(round((probe[0][0] + probe[2][0]) / 2))
     tail_y = int(round((probe[0][1] + probe[2][1]) / 2))
-    # The tail crosses the body of the parent...
-    assert overlay.getpixel((tail_x, tail_y))[:3] == (0, 255, 0)
-    # ...but the bodies do not intersect, so the child keeps its own outline.
+    # The tail crosses the body of the parent, so the pair is one figure in the parent colour.
+    assert overlay.getpixel((tail_x, tail_y))[:3] == (255, 0, 0)
+    # The colour of the child is never drawn.
+    assert _count_pixels(overlay, lambda r, g, b: g > 180 and r < 90 and b < 90) == 0
+
+
+def test_tail_that_only_grazes_another_body_does_not_merge():
+    parent = _bubble(100, 100, True, fill="#ff0000")
+    # The tip of the tail ends 2 px inside the right edge of the parent body at mid height.
+    child = _bubble(
+        560,
+        300,
+        True,
+        fill="#00ff00",
+        tails=[{"tip": {"x": -0.2158, "y": -0.3163}, "bends": [], "base_width": 0.28, "tip_width": 0.08, "taper": 1.0, "fillet": 0, "style": "pointed"}],
+    )
+    # The 0.2 % threshold still rejects a contact that is only a graze.
+    assert renderer._bubble_merge_groups([parent, child], 1, "single") == {}
+
+
+def test_tail_that_does_not_reach_keeps_bubbles_apart():
+    parent = _bubble(100, 100, True, fill="#ff0000")
+    # The same child, but the tail points away from the parent body.
+    child = _bubble(
+        560,
+        300,
+        True,
+        fill="#00ff00",
+        tails=[{"tip": {"x": 1.2, "y": 0.5}, "bends": [], "base_width": 0.28, "tip_width": 0.08, "taper": 1.0, "fillet": 0, "style": "pointed"}],
+    )
+    assert renderer._bubble_merge_groups([parent, child], 1, "single") == {}
+    overlay = _render([parent, child])
+    # The child keeps its own colour and its own outline.
+    assert _count_pixels(overlay, lambda r, g, b: g > 180 and r < 90 and b < 90) > 0
     assert _dark_pixels(overlay, (743, 293, 757, 300)) > 0
 
 
@@ -389,5 +422,26 @@ def test_merged_group_applies_parent_opacity_at_paint_time():
     # The body of a non-parent member is as dense as the body of the parent.
     assert abs(parent_only[3] - child_only[3]) <= 1
     assert parent_only[:3] == child_only[:3]
-    # The overlap of two members is denser: the accepted limitation of the spec.
-    assert overlap[3] > parent_only[3]
+    # The overlap is painted once, so the whole figure keeps one alpha.
+    assert abs(overlap[3] - parent_only[3]) <= 1
+    assert overlap[:3] == parent_only[:3]
+
+
+def test_chain_of_three_paints_every_pixel_once():
+    first = _bubble(60, 60, True, w=300, h=200, shape="rounded_rect", opacity=0.5)
+    second = _bubble(250, 100, True, w=300, h=200, shape="rounded_rect")
+    third = _bubble(300, 140, True, w=300, h=200, shape="rounded_rect")
+    overlay = _render([first, second, third])
+    probes = {
+        "first only": (120, 160),
+        "second only": (480, 120),
+        "third only": (500, 320),
+        "first and second": (280, 130),
+        "second and third": (400, 280),
+        "all three": (330, 200),
+    }
+    reference = overlay.getpixel(probes["first only"])
+    for zone, point in probes.items():
+        pixel = overlay.getpixel(point)
+        assert abs(pixel[3] - reference[3]) <= 1, zone
+        assert pixel[:3] == reference[:3], zone

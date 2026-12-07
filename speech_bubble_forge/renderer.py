@@ -1174,17 +1174,48 @@ def _is_merge_participant(element):
     )
 
 
+def _bubble_shape_bounds(element, scale):
+    """Unrotated bounds of the body plus tails and thought dots, in document pixels."""
+    x = float(element.get("x", 0)) * scale
+    y = float(element.get("y", 0)) * scale
+    w = max(1.0, float(element.get("w", 1)) * scale)
+    h = max(1.0, float(element.get("h", 1)) * scale)
+    left, top, right, bottom = x, y, x + w, y + h
+    polygons, circles = _tail_shapes(element, scale)
+    for polygon in polygons:
+        for point_x, point_y in polygon:
+            left, top = min(left, point_x), min(top, point_y)
+            right, bottom = max(right, point_x), max(bottom, point_y)
+    for center_x, center_y, radius in circles:
+        left, top = min(left, center_x - radius), min(top, center_y - radius)
+        right, bottom = max(right, center_x + radius), max(bottom, center_y + radius)
+    return (left, top, right, bottom)
+
+
 def _bubble_body_bounds(element, scale):
+    """Document bounds of the whole shape (body plus tails), rotation included."""
+    left, top, right, bottom = _bubble_shape_bounds(element, scale)
     x = float(element.get("x", 0)) * scale
     y = float(element.get("y", 0)) * scale
     w = max(1.0, float(element.get("w", 1)) * scale)
     h = max(1.0, float(element.get("h", 1)) * scale)
     angle = math.radians(float(element.get("rotation", 0) or 0))
-    cos_a, sin_a = abs(math.cos(angle)), abs(math.sin(angle))
-    half_w = (w * cos_a + h * sin_a) / 2 + 2
-    half_h = (w * sin_a + h * cos_a) / 2 + 2
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
     cx, cy = x + w / 2, y + h / 2
-    return (cx - half_w, cy - half_h, cx + half_w, cy + half_h)
+    xs, ys = [], []
+    for point_x, point_y in ((left, top), (right, top), (right, bottom), (left, bottom)):
+        dx, dy = point_x - cx, point_y - cy
+        xs.append(cx + dx * cos_a - dy * sin_a)
+        ys.append(cy + dx * sin_a + dy * cos_a)
+    return (min(xs) - 2, min(ys) - 2, max(xs) + 2, max(ys) + 2)
+
+
+def _draw_bubble_shape_small(draw, element, scale, x, y, w, h, polygons, circles):
+    for tail_points in polygons:
+        draw.polygon(tail_points, fill=255)
+    for center_x, center_y, radius in circles:
+        draw.ellipse((center_x - radius, center_y - radius, center_x + radius, center_y + radius), fill=255)
+    _draw_bubble_body(draw, element, scale, x, y, w, h)
 
 
 def _bubble_body_mask_small(element, scale, bounds, ratio):
@@ -1196,38 +1227,59 @@ def _bubble_body_mask_small(element, scale, bounds, ratio):
     w = max(1.0, float(element.get("w", 1)) * scale)
     h = max(1.0, float(element.get("h", 1)) * scale)
     rotation = float(element.get("rotation", 0) or 0)
-    mask = Image.new("L", (width, height), 0)
-    if rotation % 360:
-        # The rotated bounds only hold the rotated body, so the body is rasterized
-        # in its own frame, rotated there and then placed in document coordinates.
-        body_width = max(1, int(math.ceil(w * ratio)))
-        body_height = max(1, int(math.ceil(h * ratio)))
-        body = Image.new("L", (body_width, body_height), 0)
-        _draw_bubble_body(
-            _OffsetDraw(ImageDraw.Draw(body), 0.0, 0.0, ratio),
+    polygons, circles = _tail_shapes(element, scale)
+
+    def rasterize(frame_left, frame_top, frame_width, frame_height, with_tails):
+        image = Image.new("L", (frame_width, frame_height), 0)
+        _draw_bubble_shape_small(
+            _OffsetDraw(ImageDraw.Draw(image), frame_left, frame_top, ratio),
             element,
             scale,
-            0.0,
-            0.0,
+            x,
+            y,
             w,
             h,
+            polygons if with_tails else [],
+            circles if with_tails else [],
         )
-        rotated = body.rotate(
-            -rotation,
-            resample=Image.Resampling.BICUBIC,
-            center=(body_width / 2, body_height / 2),
-            expand=True,
-        )
+        return image
+
+    def binary(image):
+        return image.point(lambda value: 255 if value >= 128 else 0)
+
+    if rotation % 360:
+        # The rotated bounds only hold the rotated shape, so the shape is rasterized in a
+        # frame centred on the element, rotated there and then placed in document coordinates.
+        shape_left, shape_top, shape_right, shape_bottom = _bubble_shape_bounds(element, scale)
+        half_w = max(x + w / 2 - shape_left, shape_right - (x + w / 2))
+        half_h = max(y + h / 2 - shape_top, shape_bottom - (y + h / 2))
+        frame_width = max(1, int(math.ceil(half_w * 2 * ratio)))
+        frame_height = max(1, int(math.ceil(half_h * 2 * ratio)))
+        frame_left, frame_top = x + w / 2 - half_w, y + h / 2 - half_h
         center_x = (x + w / 2 - left) * ratio
         center_y = (y + h / 2 - top) * ratio
-        mask.paste(
-            rotated,
-            (int(round(center_x - rotated.width / 2)), int(round(center_y - rotated.height / 2))),
-        )
+
+        def rotated(with_tails):
+            frame = rasterize(frame_left, frame_top, frame_width, frame_height, with_tails).rotate(
+                -rotation,
+                resample=Image.Resampling.BICUBIC,
+                center=(frame_width / 2, frame_height / 2),
+                expand=True,
+            )
+            mask = Image.new("L", (width, height), 0)
+            mask.paste(
+                frame,
+                (int(round(center_x - frame.width / 2)), int(round(center_y - frame.height / 2))),
+            )
+            return binary(mask)
+
+        body, shape = rotated(False), rotated(True)
     else:
-        _draw_bubble_body(_OffsetDraw(ImageDraw.Draw(mask), left, top, ratio), element, scale, x, y, w, h)
-    binary = mask.point(lambda value: 255 if value >= 128 else 0)
-    return {"image": binary, "bounds": bounds, "ratio": ratio, "area": binary.histogram()[255]}
+        body = binary(rasterize(left, top, width, height, False))
+        shape = binary(rasterize(left, top, width, height, True))
+    # The overlap ratio stays relative to the body, so counting tails in the mask never
+    # un-merges a pair whose bodies already overlapped.
+    return {"image": shape, "bounds": bounds, "ratio": ratio, "area": body.histogram()[255]}
 
 
 def _masks_overlap(first, second):
@@ -1312,35 +1364,37 @@ def _rotated_bubble_mask(layer_size, element, scale):
     return mask.rotate(-rotation, resample=Image.Resampling.BICUBIC, center=center, expand=False)
 
 
-def _draw_bubble_group_member(layer, element, group, scale):
+def _draw_bubble_group(layer, group, scale):
+    """Paint a merged figure once, at the step of its parent.
+
+    The union mask is filled in a single pass with the parent opacity, so the overlap
+    of two members is as dense as the rest of the body.
+    """
     parent = group["parent"]
-    rotation = float(element.get("rotation", 0) or 0)
     # The parent opacity is applied while painting, like the Canvas globalAlpha:
-    # scaling the finished member layer would tint the whole union area and make
-    # the body of a non-parent member denser than the body of the parent.
+    # scaling the finished layer would tint the whole union area.
     opacity = max(0.0, min(1.0, float(parent.get("opacity", 1))))
-    mask = _rotated_bubble_mask(layer.size, element, scale)
-    if group["is_first"]:
-        union = mask
-        for member in group["members"]:
-            if member is element:
-                continue
-            union = ImageChops.lighter(union, _rotated_bubble_mask(layer.size, member, scale))
-        _paint_bubble_shadow(layer, union, parent, scale, opacity)
-        _paint_bubble_outline(layer, union, parent, scale, opacity)
-    _paint_bubble_fill(layer, mask, parent, opacity)
-    if rotation % 360:
-        decoration = Image.new("RGBA", layer.size, (0, 0, 0, 0))
-        _paint_bubble_decoration(decoration, element, scale, opacity)
-        center = (
-            (float(element.get("x", 0)) + float(element.get("w", 1)) / 2) * scale,
-            (float(element.get("y", 0)) + float(element.get("h", 1)) / 2) * scale,
-        )
-        layer.alpha_composite(
-            decoration.rotate(-rotation, resample=Image.Resampling.BICUBIC, center=center, expand=False)
-        )
-    else:
-        _paint_bubble_decoration(layer, element, scale, opacity)
+    union = None
+    for member in group["members"]:
+        mask = _rotated_bubble_mask(layer.size, member, scale)
+        union = mask if union is None else ImageChops.lighter(union, mask)
+    _paint_bubble_shadow(layer, union, parent, scale, opacity)
+    _paint_bubble_outline(layer, union, parent, scale, opacity)
+    _paint_bubble_fill(layer, union, parent, opacity)
+    for member in group["members"]:
+        rotation = float(member.get("rotation", 0) or 0)
+        if rotation % 360:
+            decoration = Image.new("RGBA", layer.size, (0, 0, 0, 0))
+            _paint_bubble_decoration(decoration, member, scale, opacity)
+            center = (
+                (float(member.get("x", 0)) + float(member.get("w", 1)) / 2) * scale,
+                (float(member.get("y", 0)) + float(member.get("h", 1)) / 2) * scale,
+            )
+            layer.alpha_composite(
+                decoration.rotate(-rotation, resample=Image.Resampling.BICUBIC, center=center, expand=False)
+            )
+        else:
+            _paint_bubble_decoration(layer, member, scale, opacity)
 
 
 def _draw_bubble(layer, element, scale):
@@ -2715,8 +2769,10 @@ def _render_layer(width, height, layout, font_path, supersample):
             bubble_layer = Image.new("RGBA", layer.size, (0, 0, 0, 0))
             group = merge_groups.get(id(element))
             if group is not None:
-                _draw_bubble_group_member(bubble_layer, element, group, scale)
-                layer.alpha_composite(bubble_layer)
+                # The parent paints the whole merged figure; the other members add nothing.
+                if group["is_first"]:
+                    _draw_bubble_group(bubble_layer, group, scale)
+                    layer.alpha_composite(bubble_layer)
                 continue
             _draw_bubble(bubble_layer, element, scale)
             _apply_element_opacity(bubble_layer, element)
